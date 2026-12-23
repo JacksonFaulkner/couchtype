@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Couch web",
+  "version": "0.1",
+  "description": "Scrolls and clicks from couch taps. Takes commands only from http://localhost:8766 and sends nothing anywhere.",
+  "minimum_chrome_version": "121",
+  "permissions": ["tabs", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{"matches": ["http://localhost/*"], "js": ["relay.js"]}]
+}

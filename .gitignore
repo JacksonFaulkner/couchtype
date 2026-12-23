@@ -1,0 +1,26 @@
+# Private: camera footage, hand recordings, typed text, logs. Never commit.
+data/
+data_cache/
+data_live/
+data_gestures/
+*.mov
+*.mp4
+*.webm
+*.npz
+*.log
+live/calib*.json
+live/steer.json
+
+# Trained models and word lists: large, and rebuilt from the data
+*.pt
+*.pkl
+*.npy
+
+# Trial runs, about 1 GB
+experiments/
+
+# Leftovers
+/=*
+__pycache__/
+.DS_Store
+.venv/

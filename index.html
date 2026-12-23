@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>couch typing</title>
+<style>
+/* White on purpose: the screen lights the hands for the camera. */
+:root{--bg:#fff;--dim:#5c6066;--fg:#1d1f21;--hot:#8a5a00;--bad:#c4162a}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--fg);font:16px ui-monospace,Menlo,monospace;display:flex;flex-direction:column;padding:28px 40px;gap:20px}
+header,footer{display:flex;gap:28px;align-items:center;color:var(--dim);flex-wrap:wrap}
+h1{font-size:22px;margin:0;color:var(--hot)}
+select{background:#fff;color:var(--fg);border:1px solid #9a9da2;font:inherit;padding:4px 8px;border-radius:6px}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:24px}
+#prompt{font-size:clamp(32px,4.2vw,60px);line-height:1.45;min-height:3em;max-width:24em}
+#typed{font-size:clamp(32px,4.2vw,60px);line-height:1.45;min-height:3em;max-width:24em;white-space:pre-wrap;color:var(--dim)}
+#typed::after{content:'';border-left:3px solid var(--hot);margin-left:2px}
+#status{font-size:22px;color:var(--hot);min-height:1.5em}
+#status.bad{color:var(--bad)}
+#cam{display:flex;gap:20px;align-items:flex-end}
+video{width:300px;aspect-ratio:16/9;background:#e3e4e6;border-radius:8px;transform:scaleX(-1)}
+#meter{width:260px;height:12px;background:#e3e4e6;border-radius:6px;position:relative;overflow:hidden;margin-top:8px}
+#bar{height:100%;width:0;background:var(--hot)}
+#mark{position:absolute;top:0;bottom:0;width:2px;background:var(--fg)}
+kbd{color:var(--fg)}
+.ok{color:var(--hot)}.no{color:var(--bad);text-decoration:underline}.next{border-left:3px solid var(--hot)}
+[hidden]{display:none!important}
+</style></head><body>
+<header><h1>couch typing</h1>
+<label>mode <select id="mode"><option value="couch" selected>cushion</option><option value="keyboard">real keyboard</option><option value="sync">light sync</option></select></label>
+<label>text <select id="list"><option value="english">english 200</option><option value="english_1k" selected>english 1k</option><option value="english_5k">english 5k</option><option value="sentences">real sentences</option></select></label>
+<label id="countLabel">per prompt <select id="count"><option>5</option><option selected>8</option><option>12</option></select></label>
+<span id="total"></span></header>
+<main><div id="status">Press any key to turn the camera on</div><div id="prompt"></div><div id="typed" hidden></div></main>
+<div id="cam"><video id="v" autoplay muted playsinline></video>
+<div><div id="info">camera off</div><div id="meter"><div id="bar"></div><div id="mark"></div></div></div></div>
+<footer id="helpCouch"><span><kbd>space</kbd> save + next</span><span><kbd>backspace</kbd> redo previous</span><span><kbd>r</kbd> restart this one</span><span><kbd>[ ]</kbd> motion threshold</span><span><kbd>esc</kbd> camera off</span></footer>
+<footer id="helpKeys" hidden><span>type the words, fix typos with <kbd>backspace</kbd></span><span><kbd>enter</kbd> save + next</span><span><kbd>tab</kbd> restart this one</span><span><kbd>esc</kbd> camera off</span></footer>
+<script>
+const $ = id => document.getElementById(id), v = $('v');
+const STILL_MS = 2000, MIN_MS_PER_CHAR = 100;
+const W = 192, H = 108;
+const canvas = Object.assign(document.createElement('canvas'), {width: W, height: H});
+const ctx = canvas.getContext('2d', {willReadFrequently: true});
+let state = 'off', stream, words = [], sentences = new Set(), session, n = 0, clip = null, last = null, queue = [];
+// Threshold is the share of pixels changing. Measured on real clips: idle peaks at 0.0012, typing stays above 0.0022.
+let prev = null, level = 0, threshold = 0.0017, run = 0;
+
+function status(text, bad) { $('status').textContent = text; $('status').className = bad ? 'bad' : ''; }
+// Real keyboard and light sync modes log every key instead of watching for stillness.
+const logsKeys = () => $('mode').value !== 'couch';
+function showTyped() {
+  const box = $('prompt'), {text, typed} = clip;
+  box.replaceChildren(...[...text].map((ch, i) => {
+    const el = document.createElement('span');
+    el.textContent = ch;
+    if (i < typed.length) el.className = typed[i] === ch ? 'ok' : 'no';
+    else if (i === typed.length) el.className = 'next';
+    return el;
+  }));
+  // Second line: the keys really pressed.
+  $('typed').replaceChildren(...[...typed].map((ch, i) => {
+    const el = document.createElement('span');
+    el.textContent = ch === ' ' && text[i] !== ' ' ? '\u2423' : ch;
+    el.className = text[i] === ch ? 'ok' : 'no';
+    return el;
+  }));
+}
+function logKey(e, down) {
+  const c = clip, t = +(e.timeStamp - c.t0).toFixed(1);
+  const isChar = e.key.length === 1;
+  c.keys.push({t, down, key: e.key, code: e.code, repeat: e.repeat, alt: e.altKey});
+  if (!down || (!isChar && e.key !== 'Backspace')) return;
+  if (isChar) c.typed += e.key;
+  else c.typed = e.altKey ? c.typed.replace(/\S+\s*$/, '') : c.typed.slice(0, -1);
+  c.onset ||= e.timeStamp; c.lastMove = e.timeStamp;
+  showTyped();
+  // Finish a moment after the text matches, so the last key is fully on video.
+  if (c.typed === c.text) setTimeout(() => { if (clip === c && c.typed === c.text) finish('match'); }, 700);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function post(path, params, body) {
+  const r = await fetch(path + '?' + new URLSearchParams(params), {method: 'POST', headers: {'X-Couch': '1'}, body});
+  if (!r.ok) throw new Error(path + ' failed: ' + r.status);
+}
+async function refreshTotal() {
+  const s = await (await fetch('/stats')).json();
+  $('total').textContent = `${s.clips} clips / ${s.chars} characters saved`;
+}
+let pairCounts = {}, taken = {}, twins = [];
+const usesSentences = () => $('list').value === 'sentences';
+const letterPairs = text => [...text].slice(1).map((ch, i) => text[i] + ch);
+// Count letter pairs recorded so far in this mode, and find keyboard prompts with no cushion take yet.
+async function loadHistory() {
+  const all = await (await fetch('/texts')).json(), mode = $('mode').value;
+  pairCounts = {}; taken = {};
+  for (const t of all) if (t.mode === mode) { countPairs(t.text); taken[t.text] = (taken[t.text] || 0) + 1; }
+  const onCushion = new Set(all.filter(t => t.mode === 'couch').map(t => t.text));
+  twins = mode === 'couch' ? [...new Set(all.filter(t => t.mode === 'keyboard').map(t => t.text))].filter(t => !onCushion.has(t) && sentences.has(t) === usesSentences()) : [];
+}
+function countPairs(text) { for (const p of letterPairs(text)) pairCounts[p] = (pairCounts[p] || 0) + 1; }
+// Of 40 candidate prompts, take the one whose letter pairs are least recorded.
+function usefulPrompt() {
+  const score = text => letterPairs(text).reduce((sum, p) => sum + 1 / (1 + (pairCounts[p] || 0)), 0) / text.length;
+  return Array.from({length: 40}, makePrompt).map(t => [score(t), t]).sort((a, b) => b[0] - a[0])[0][1];
+}
+function nextText() {
+  if ($('mode').value === 'sync') return 'f j f j a p q m f j f j a p q m';
+  const text = twins.shift() ?? (usesSentences() ? nextSentence() : usefulPrompt());
+  countPairs(text); taken[text] = (taken[text] || 0) + 1;
+  return text;
+}
+// A random sentence among those recorded least often in this mode.
+function nextSentence() {
+  const count = t => taken[t] || 0, least = Math.min(...[...sentences].map(count));
+  const fresh = [...sentences].filter(t => count(t) === least);
+  return fresh[Math.floor(Math.random() * fresh.length)];
+}
+function makePrompt() {
+  const out = [];
+  while (out.length < +$('count').value) {
+    // Half the time pick the word with the rarest letters out of 4, so q/z/x/j get coverage.
+    const picks = Array.from({length: Math.random() < .5 ? 1 : 4}, () => words[Math.floor(Math.random() * words.length)]);
+    const rare = w => [...w].filter(c => 'qzxjkvbpyg'.includes(c)).length;
+    const w = picks.sort((a, b) => rare(b) - rare(a))[0];
+    if (w !== out.at(-1)) out.push(w);
+  }
+  return out.join(' ');
+}
+
+function measure() {
+  ctx.drawImage(v, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data, g = new Uint8Array(W * H);
+  let changed = 0;
+  for (let i = 0; i < g.length; i++) {
+    g[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2;
+    if (prev && Math.abs(g[i] - prev[i]) > 14) changed++;
+  }
+  prev = g;
+  return changed / g.length;
+}
+// Close-up hands cover more pixels, so idle wobble does too. Raise the stop line once typing peaks exceed 1%.
+function stopLine(c) {
+  const p = [...c.peaks].sort((a, b) => a - b);
+  return threshold * Math.max(1, (p[p.length >> 1] || 0) / 0.01);
+}
+function onFrame(now, meta, token) {
+  if (token !== run) return; // a loop left over from an earlier camera session
+  v.requestVideoFrameCallback((t, m) => onFrame(t, m, token));
+  level = measure();
+  $('bar').style.width = Math.min(100, level / threshold * 33) + '%';
+  $('mark').style.left = '33%';
+  if (state !== 'record' || !clip) return;
+  clip.frames.push(+(now - clip.t0).toFixed(1));
+  clip.captured.push(meta.captureTime ? +(meta.captureTime - clip.t0).toFixed(1) : null);
+  if (clip.mode !== 'couch') return;
+  if (level > stopLine(clip)) {
+    if (!clip.onset) clip.onset = clip.peakStart = now;
+    clip.lastMove = now;
+  }
+  if (clip.onset) {
+    clip.peak = Math.max(clip.peak, level);
+    if (now - clip.peakStart > 1000) { clip.peaks.push(clip.peak); clip.peak = 0; clip.peakStart = now; }
+    const left = STILL_MS - (now - clip.lastMove);
+    status(left < STILL_MS - 500 ? `● still: saving in ${Math.max(0, left / 1000).toFixed(1)}s` : '● recording: hold still when finished');
+  }
+  if (clip.onset && now - clip.onset > clip.text.length * MIN_MS_PER_CHAR && now - clip.lastMove > STILL_MS) finish('still');
+}
+
+function begin(text) {
+  clip = {id: String(n++).padStart(4, '0'), text, mode: $('mode').value, source: $('mode').value === 'sync' ? 'sync' : sentences.has(text) ? 'sentences' : $('list').value, keys: [], typed: '', frames: [], captured: [], onset: 0, lastMove: 0, peaks: [], peak: 0, peakStart: 0, t0: performance.now(), chunks: []};
+  const c = clip;
+  const mime = ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  c.ext = mime.includes('mp4') ? 'mp4' : 'webm';
+  c.rec = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 8e6});
+  c.rec.ondataavailable = e => c.chunks.push(e.data);
+  c.rec.start();
+  c.t0 = performance.now();
+  state = 'record';
+  $('prompt').textContent = text;
+  $('typed').hidden = c.mode === 'couch';
+  if (c.mode !== 'couch') showTyped();
+  status('● recording: type when ready' + (c.mode === 'couch' && twins.length ? ` (${twins.length} more keyboard twins after this)` : ''));
+}
+async function stopRecorder(c) {
+  await new Promise(r => { c.rec.onstop = r; c.rec.stop(); });
+}
+async function finish(reason) {
+  const c = clip, token = run; clip = null; state = 'saving';
+  const durationMs = performance.now() - c.t0;
+  try {
+    await stopRecorder(c);
+    const s = stream.getVideoTracks()[0].getSettings(), p = {session, clip: c.id};
+    await post('/video', {...p, ext: c.ext}, new Blob(c.chunks));
+    await post('/meta', p, JSON.stringify({text: c.text, mode: c.mode, source: c.source, ...(c.mode !== 'couch' && {typed: c.typed, keys: c.keys}), captured_ms: c.captured, video: `${c.id}.${c.ext}`, frames_ms: c.frames, duration_ms: durationMs,
+      onset_ms: c.onset ? c.onset - c.t0 : null, last_move_ms: c.onset ? c.lastMove - c.t0 : null,
+      ended_by: reason, threshold, stop_line: stopLine(c), width: s.width, height: s.height, fps: s.frameRate, recorded_at: new Date().toISOString()}));
+    last = c; refreshTotal();
+  } catch (e) { stopCamera(); return status('Not saved: ' + e.message, true); }
+  if (token !== run) return;
+  status('saved'); await sleep(350);
+  if (token === run) begin(queue.shift() ?? nextText());
+}
+async function restart() {
+  const c = clip, token = run; clip = null; state = 'saving';
+  await stopRecorder(c);
+  if (token === run) begin(c.text);
+}
+async function redoPrevious() {
+  if (!last) return;
+  const prevClip = last, c = clip, token = run; last = null; clip = null; state = 'saving';
+  await stopRecorder(c);
+  try { await post('/discard', {session, clip: prevClip.id}); } catch (e) { stopCamera(); return status(e.message, true); }
+  refreshTotal(); queue.unshift(c.text);
+  if (token === run) begin(prevClip.text);
+}
+function stopCamera() {
+  run++; state = 'off';
+  if (clip) { clip.rec.stop(); clip = null; }
+  stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null;
+  $('prompt').textContent = ''; $('typed').hidden = true; $('info').textContent = 'camera off'; $('bar').style.width = 0;
+  status(`Camera off. ${$('mode').selectedOptions[0].text.toUpperCase()} mode. Press any key to start again`);
+}
+async function start() {
+  const token = ++run; state = 'starting'; status('Turning camera on...');
+  try {
+    sentences = new Set((await (await fetch('/words/sentences.json')).json()).sentences);
+    if (!usesSentences()) words = (await (await fetch(`/words/${$('list').value}.json`)).json()).words.map(w => w.toLowerCase()).filter(w => /^[a-z]+$/.test(w));
+    await loadHistory();
+    stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 60}}});
+  } catch (e) { state = 'off'; return status('Could not start: ' + e.message, true); }
+  v.srcObject = stream; await v.play();
+  const s = stream.getVideoTracks()[0].getSettings();
+  $('info').textContent = `${s.width}x${s.height} @ ${Math.round(s.frameRate)}fps`;
+  session = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14); n = 0; last = null; queue = []; prev = null;
+  state = 'settle'; v.requestVideoFrameCallback((t, m) => onFrame(t, m, token));
+  for (let i = 3; i > 0; i--) { status(`Hands ${logsKeys() ? 'on the keys' : 'on the cushion'}: ${i}`); await sleep(1000); if (token !== run) return; }
+  begin(nextText());
+}
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.metaKey || e.ctrlKey) return;
+  if (logsKeys() && state !== 'off' && e.key !== 'Escape') {
+    e.preventDefault();
+    if (state !== 'record') return;
+    if (e.key === 'Enter') { if (!e.repeat) finish('key'); }
+    else if (e.key === 'Tab') { if (!e.repeat) restart(); }
+    else logKey(e, true);
+    return;
+  }
+  if (e.altKey || e.repeat) return;
+  if (state === 'off') { if (e.key !== 'Escape') { e.preventDefault(); start(); } return; }
+  if (e.key === 'Escape') return stopCamera();
+  if (e.key === '[') threshold *= .8;
+  if (e.key === ']') threshold *= 1.25;
+  if (state !== 'record') return;
+  if (e.key === ' ') { e.preventDefault(); finish('key'); }
+  if (e.key === 'Backspace') { e.preventDefault(); redoPrevious(); }
+  if (e.key === 'r') restart();
+});
+addEventListener('keyup', e => { if (logsKeys() && state === 'record' && clip) logKey(e, false); });
+const MODE_HINT = {couch: 'CUSHION mode: no keys are logged', keyboard: 'REAL KEYBOARD mode: every key is logged', sync: 'LIGHT SYNC mode: type slowly, about one key per second'};
+function applyMode() {
+  if (state !== 'off') stopCamera();
+  localStorage.couchMode = $('mode').value;
+  $('helpCouch').hidden = logsKeys(); $('helpKeys').hidden = !logsKeys();
+  status(MODE_HINT[$('mode').value] + '. Press any key to turn the camera on');
+}
+$('mode').addEventListener('change', e => { applyMode(); e.target.blur(); });
+// The mode survives a refresh; ?mode=sync in the address picks one directly.
+const wanted = new URLSearchParams(location.search).get('mode') ?? localStorage.couchMode;
+if (wanted in MODE_HINT) $('mode').value = wanted;
+// Same for the text source: ?text=sentences
+const source = new URLSearchParams(location.search).get('text') ?? localStorage.couchText;
+if ([...$('list').options].some(o => o.value === source)) $('list').value = source;
+function applyText() { localStorage.couchText = $('list').value; $('countLabel').hidden = usesSentences(); }
+applyText(); applyMode();
+$('list').onchange = e => { applyText(); applyMode(); e.target.blur(); };
+$('count').onchange = e => e.target.blur();
+refreshTotal();
+</script></body></html>

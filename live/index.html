@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>couch typing live</title>
+<style>
+/* White on purpose: the screen lights the hands for the camera. */
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#fff;color:#1d1f21;font:16px ui-monospace,Menlo,monospace;display:flex;flex-direction:column;padding:28px 40px;gap:20px}
+header,footer{display:flex;gap:24px;align-items:center;color:#5c6066;flex-wrap:wrap}
+h1{font-size:22px;margin:0;color:#8a5a00}
+button{font:inherit;background:#fff;color:#1d1f21;border:1px solid #9a9da2;border-radius:6px;padding:6px 14px;cursor:pointer}
+button.on{background:#1d1f21;color:#fff}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:20px}
+#status{font-size:20px;color:#8a5a00;min-height:1.5em}
+#prompt{font-size:clamp(28px,3.4vw,48px);line-height:1.4;color:#5c6066;max-width:26em}
+#text{font-size:clamp(34px,4.4vw,64px);line-height:1.4;min-height:4.2em;max-width:24em;white-space:pre-wrap;overflow-wrap:anywhere}
+#maybe{color:#74787e}#guess{color:#9a9da2}[hidden]{display:none}
+#text::after{content:'';border-left:3px solid #8a5a00;margin-left:3px}
+#cam{position:relative;width:320px;aspect-ratio:16/9;transform:scaleX(-1);background:#e3e4e6;border-radius:8px;overflow:hidden}
+#cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%}
+#row{display:flex;gap:24px;align-items:flex-end;color:#5c6066}
+#ms{font-size:28px;color:#1d1f21}
+kbd{color:#1d1f21}
+#hands{height:34vh;min-height:220px}#hands svg{height:100%;max-width:100%}
+#track{height:12px;max-width:640px;background:#ecedef;border-radius:6px;overflow:hidden;margin-top:16px}#bar{height:100%;width:0}
+#play{height:min(62vh,50vw);aspect-ratio:16/9;border:2px solid #d5d7da;border-radius:10px;display:block}body.game #text{display:none}body.game #cam{position:fixed;right:40px;bottom:90px;width:240px}body.game #prompt{font-size:26px;min-height:1.4em}body.game main{justify-content:flex-start;gap:10px}
+#see{margin-top:12px;color:#5c6066}body.rec #text{display:none}body.rec #cam{position:fixed;right:40px;top:270px;width:min(44vw,680px)}body.rec #pose{width:46vw}
+body.coach #cam{position:fixed;right:2vw;top:var(--coach-top,160px);width:34vw;z-index:7}
+</style></head><body>
+<header><h1>couch typing live</h1><button id="bLive">live</button><button id="bPractice">practice</button><button id="bDrill">tap drills</button><button id="bWeb">web</button><button id="bMouse">mouse</button><button id="bGame">target game</button><button id="bBinds">binds drill</button><button id="bFlow">move trainer</button><button id="bAim">aim trainer</button><button id="bCalib">calibrate</button><button id="bTable">binds table</button><button id="bForm">practice form</button><button id="bCoach">coach</button><button id="bGest">record pinches</button><button id="bLead">leader drill</button><button id="bLearn">learn from practice</button><button id="bClear">clear</button><span id="model"></span></header>
+<main><div id="status">Press p and practise 6 sentences first, it learns this sitting. Then press l for live</div><div id="prompt"></div><div id="field" hidden><canvas id="play" width="1600" height="900"></canvas></div><div id="pose" hidden><div id="hands"></div><div id="track"><div id="bar"></div></div><div id="see"></div></div><canvas id="aim" hidden style="position:fixed;left:2vw;top:170px;width:96vw;height:calc(100vh - 230px);border:2px solid #d5d7da;border-radius:10px;background:#fff;cursor:crosshair;z-index:5"></canvas>
+<canvas id="flow" hidden style="position:fixed;left:0;top:150px;width:100vw;height:calc(100vh - 150px);background:#fff;z-index:5"></canvas>
+<canvas id="calib" hidden style="position:fixed;left:2vw;top:170px;width:96vw;height:calc(100vh - 230px);border:2px solid #d5d7da;border-radius:10px;background:#fff;z-index:5"></canvas>
+<div id="table" hidden style="position:fixed;right:20px;top:100px;z-index:20;background:#fff;border:2px solid #1d1f21;border-radius:10px;padding:14px 18px;font-size:15px;box-shadow:0 6px 30px #0003;max-width:900px"></div>
+<div id="coach" hidden style="position:fixed;left:0;top:110px;width:100vw;box-sizing:border-box;padding:0 38vw 0 2vw;height:calc(100vh - 125px);background:#fff;z-index:6;overflow:auto">
+<div id="cTitle" style="font-size:44px;font-weight:bold"></div><div id="cCount" style="font-size:24px;color:#5c6066;margin:6px 0;white-space:pre-wrap"></div>
+<canvas id="cStrip" width="1800" height="640" style="width:min(100%,calc((100vh - 440px)*2.8));display:block;cursor:crosshair;touch-action:none"></canvas>
+<div id="cPick" style="visibility:hidden;margin:10px 0;font-size:20px"></div>
+<div><button id="cFreeze"></button> <button id="cPrev">previous (←)</button> <button id="cNext">skip (→)</button> <button id="cTeach">teach this one (t)</button> <button id="cUndo">undo last mark (backspace)</button></div>
+<div id="cSays" style="font-size:22px;color:#8a5a00;margin-top:10px;min-height:1.4em"></div>
+<div style="color:#5c6066">Line height = how sure. Thick line = the finger asked for. Coloured band = the app would act on it. Grey = hand not seen.</div></div>
+<div id="form" hidden style="max-width:1100px;margin-top:10px"></div>
+<div id="sandbox" hidden><p>Word to copy: <b id="word" style="color:#c43d00">pancake</b> &nbsp;·&nbsp; <a id="link" href="https://en.wikipedia.org/wiki/Couch" target="_blank">a link about couches</a> &nbsp;·&nbsp; <a href="#two">jump down the page</a></p>
+<form id="form" onsubmit="event.preventDefault(); $('sent').textContent = 'sent: ' + $('box').value;"><input id="box" placeholder="the box" style="font-size:22px;width:420px"> <span id="sent"></span></form>
+<div id="list" tabindex="0" style="height:120px;overflow:auto;border:1px solid #d5d7da;margin-top:8px"><div>list line 1</div><div>list line 2</div><div>list line 3</div><div>list line 4</div><div>list line 5</div><div>list line 6</div><div>list line 7</div><div>list line 8</div><div>list line 9</div><div>list line 10</div><div>list line 11</div><div>list line 12</div><div>list line 13</div><div>list line 14</div><div>list line 15</div><div>list line 16</div><div>list line 17</div><div>list line 18</div><div>list line 19</div><div>list line 20</div><div>list line 21</div><div>list line 22</div><div>list line 23</div><div>list line 24</div><div>list line 25</div><div>list line 26</div><div>list line 27</div><div>list line 28</div><div>list line 29</div><div>list line 30</div><div>list line 31</div><div>list line 32</div><div>list line 33</div><div>list line 34</div><div>list line 35</div><div>list line 36</div><div>list line 37</div><div>list line 38</div><div>list line 39</div><div>list line 40</div></div><div id="two" style="margin-top:8px">↓ you jumped here</div></div>
+<div id="text"><span id="sure"></span><span id="maybe"></span><span id="guess"></span></div></main>
+<div id="row"><div id="cam"><video id="v" autoplay muted playsinline></video><canvas id="dots" width="640" height="360"></canvas></div>
+<div><div id="ms"></div><div id="detail"></div></div></div>
+<footer><span><kbd>l</kbd> live</span><span><kbd>p</kbd> practice</span><span><kbd>d</kbd> tap drills</span><span><kbd>w</kbd> web</span><span><kbd>m</kbd> mouse</span><span><kbd>r</kbd> record pinches (<kbd>space</kbd> pause, <kbd>backspace</kbd> delete last take)</span><span><kbd>f</kbd> finger drill</span><span><kbd>o</kbd> coach</span><span><kbd>b</kbd> binds drill</span><span><kbd>v</kbd> move trainer</span><span><kbd>a</kbd> aim trainer</span><span><kbd>?</kbd> binds table</span><span><kbd>j</kbd> practice form</span><span><kbd>e</kbd> leader drill</span><span><kbd>k</kbd> calibrate (<kbd>x</kbd> clear it)</span><span><kbd>t</kbd> target game (<kbd>space</kbd> skip target)</span><span><kbd>space</kbd> sentence done</span><span><kbd>enter</kbd> learn</span><span><kbd>c</kbd> clear</span><span><kbd>backspace</kbd> drop last practice sentence</span><span><kbd>g</kbd> instant guesses on/off</span><span><kbd>esc</kbd> camera off</span></footer>
+<script>
+const $ = id => document.getElementById(id), v = $('v'), g = $('dots').getContext('2d');
+let mode = 'off', stream = null, run = 0, sentences = [], prompt = '', said = '', lag = [], skipped = 0, again = false, cmds = [];
+const seen = new Set();
+const post = async (path, params = {}, body = null) => {
+  const r = await fetch(path + '?' + new URLSearchParams(params), {method: 'POST', headers: {'X-Couch': '1'}, body});
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
+};
+// One WebSocket for frames; each reply is matched to the frame before it.
+let sock = null;
+const connect = () => new Promise((ok, no) => {
+  sock = new WebSocket(`ws://127.0.0.1:${+location.port + 1}`);
+  sock.onopen = ok; sock.onerror = () => no(new Error('engine not running'));
+});
+const send = buf => new Promise((ok, no) => {
+  sock.onmessage = e => ok(JSON.parse(e.data)); sock.onclose = () => no(new Error('connection closed'));
+  sock.send(buf);
+});
+const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+
+async function camera() {
+  if (stream) return;
+  $('status').textContent = 'Turning camera on...';
+  stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 60}}});
+  v.srcObject = stream;
+  await post('/restart');
+  frames(stream.getVideoTracks()[0], ++run);
+}
+// Newest frame wins: while one is being read, later ones replace each other instead of queueing.
+async function frames(track, token) {
+  const reader = new MediaStreamTrackProcessor({track, maxBufferSize: 1}).readable.getReader();
+  let buf = new ArrayBuffer(0), waiting = null, busy = false;
+  const work = async () => {
+    busy = true;
+    while (waiting && token === run) {
+      const {frame, at} = waiting; waiting = null;
+      try {
+        const w = frame.visibleRect.width, h = frame.visibleRect.height, t = frame.timestamp / 1000;
+        const plain = ['NV12', 'I420'].includes(frame.format), opt = plain ? {} : {format: 'RGBA'};
+        const size = frame.allocationSize(opt), f = plain ? frame.format : 'RGBA';
+        if (buf.byteLength !== size + 24) buf = new ArrayBuffer(size + 24);
+        const head = new DataView(buf);
+        head.setFloat64(0, t, true); head.setUint32(8, w, true); head.setUint32(12, h, true);
+        [...f].forEach((c, i) => head.setUint8(16 + i, c.charCodeAt(0)));
+        await frame.copyTo(new Uint8Array(buf, 24), opt);
+        frame.close();
+        if (sock?.readyState !== 1) await connect();
+        const r = await send(buf);
+        if (token === run) show(r, at);
+      } catch (e) { frame.close(); $('status').textContent = 'Engine not answering: ' + e.message; await new Promise(r => setTimeout(r, 500)); }
+    }
+    busy = false;
+  };
+  while (token === run) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    if (waiting) { waiting.frame.close(); skipped++; }
+    waiting = {frame: value, at: performance.now()};
+    if (!busy) work();
+  }
+  waiting?.frame.close(); reader.cancel();
+}
+function show(r, at) {
+  g.clearRect(0, 0, 640, 360);
+  if (r.hands) for (const hand of r.hands) hand.forEach(([x, y], i) => {
+    g.fillStyle = ['#e0c000', '#00a000', '#d000d0', '#0070ff', '#ff5000'][i];
+    g.beginPath(); g.arc(x * 640, y * 360, 8, 0, 7); g.fill();
+  });
+  if (r.pad) {  // the touchpad: the whole screen around the right hand; the canvas is mirrored, so it reads like a mirror
+    const [hx, hy, fx, fy, sw, sh, rt, rb] = r.pad, left = (hx - (1 - fx) * sw) * 640;
+    const top = rt === undefined ? (hy - (1 - fy) * sh) * 360 : rt * 360, high = rt === undefined ? sh * 360 : (rb - rt) * 360;
+    g.save(); g.setLineDash([10, 6]); g.lineWidth = 3; g.strokeStyle = r.mouse === 'move' || r.mouse === 'drag' ? '#0070ff' : 'rgba(255,255,255,0.85)';
+    g.strokeRect(left, top, sw * 640, high); g.restore();
+    if (rt !== undefined) {  // the ruler: left index fingertip = top of the screen, left thumb tip = bottom
+      g.fillStyle = '#ff5000'; g.fillRect(left, rt * 360 - 2, sw * 640, 4); g.fillStyle = '#e0c000'; g.fillRect(left, rb * 360 - 2, sw * 640, 4);
+    }
+    g.beginPath(); g.arc(hx * 640, hy * 360, 5, 0, 7); g.fillStyle = '#0070ff'; g.fill();
+  }
+  $('model').textContent = [r.model, r.training, r.clips ? r.clips + ' practice sentences' : ''].filter(Boolean).join(' · ');
+  if (r.event?.saved && mode === 'practice') { said = r.event.read; again = false; next(); }
+  if (r.event?.again) again = true;
+  for (const c of r.cmds || []) { cmds = [...cmds, c === ' ' ? 'space' : c].slice(-8); tell({cmd: c}); }
+  if (mode === 'web') {
+    if (r.nav === 'type') tell({text: r.text + r.maybe});
+    $('status').textContent = !r.hands ? 'Cannot see both hands' : !r.ready ? 'Hold your hands still on the cushion...' : {move: 'j down  k up  space page down  h back  l forward  f links  o search', pick: 'Tap the two letters on a link, space cancels', type: 'Type, then hold still 2 s'}[r.nav];
+    $('prompt').textContent = (linked ? '' : 'Extension not connected. ') + cmds.join('   ');
+  }
+  if (mode === 'mouse' && r.mouse) {
+    $('status').textContent = !r.allowed ? 'macOS is blocking the mouse: allow your terminal in System Settings > Privacy & Security > Accessibility' :
+      {rest: 'Cannot see both hands on the cushion', ready: 'Ready', move: 'Moving', scroll: 'Scrolling', drag: 'Dragging', nothing: 'Nothing on that pair', ...LEADS}[r.mouse] || BIND_NAME[r.mouse] || r.mouse;
+    $('prompt').textContent = 'Right index: move, then left middle click, left index right click, left ring centres.  Right middle: scroll.  Hold a left pinch first for the rest.' + `  Seeing: left ${r.holding[0]}, right ${r.holding[1]}`;
+  }
+  if (mode === 'binds' && r.mouse) binds(r);
+  if (r.did) { if (keyed.n !== r.did[0]) { if (keyed.n != null && r.did[1] === 'escape') keyed.at = performance.now(); keyed.n = r.did[0]; } }
+  if (mode === 'flow' && r.mouse) flowStep(r);
+  if (mode === 'calib' && r.mouse) calibStep(r);
+  if (mode === 'form') formStep(r);
+  if (mode === 'coach' && r.coach) coachStep(r.coach);
+  if (mode === 'aim' && r.mouse) $('status').textContent = (!r.allowed ? 'macOS is blocking the mouse: allow your terminal in Accessibility.  ' : !r.hands ? 'Cannot see both hands.  ' : '') + aimLine() + `   ·   seeing: left ${r.holding[0]}, right ${r.holding[1]}`;
+  if (mode === 'record' && r.mouse) $('see').textContent = r.hands ? `Seeing: left ${r.holding[0]}, right ${r.holding[1]}` : 'Cannot see both hands';
+  if (mode === 'game' && r.game) play(r.game, !!r.hands);
+  if (mode === 'live') $('status').textContent = !r.hands ? 'Cannot see both hands' : !r.ready ? 'Hold your hands still on the cushion...' : 'Type';
+  const unit = drill ? 'Drill' : 'Sentence', how = drill ? 'Tap these keys one at a time' : 'Type this';
+  if (mode === 'practice') $('status').textContent = !r.hands ? 'Cannot see both hands' : !r.ready ? 'Hold your hands still on the cushion...' : `${again ? 'Stopped early, do it again from the start. ' : ''}${unit} ${r.clips + 1}${r.clips < 6 ? ' of 6' : ': more helps, or press l for live'}. ${how}, then hold still 2 s or press space${said ? '   (last one read as: ' + said + ')' : ''}`;
+  if (r.hands && !r.mouse && !r.game && !r.coach) { $('sure').textContent = r.text; $('maybe').textContent = r.maybe; $('guess').textContent = r.guess; }
+  requestAnimationFrame(() => {
+    lag.push(performance.now() - at); if (lag.length > 60) lag.shift();
+    $('ms').textContent = `${median(lag).toFixed(0)} ms frame to screen`;
+    $('detail').textContent = Object.entries(r.ms).map(([k, x]) => `${k} ${x.toFixed(0)}`).join('  ') + `  skipped ${skipped}`;
+  });
+}
+// The extension listens on this page only and passes commands on to the newest other tab.
+let linked = false, drill = false;
+const tell = m => window.postMessage({couch: 'page', ...m}, location.origin);
+addEventListener('message', e => {
+  if (e.source !== window || e.data?.couch !== 'extension') return;
+  linked = true;
+  if (e.data.mode === 'type' && mode === 'web') post('/nav', {mode: 'type'});
+});
+// Every command and link letter, in random order, no key twice in a row.
+function taps() {
+  const keys = [...'jjkkffhlo  atnmui'].sort(() => Math.random() - .5); let s = '';
+  for (const k of keys) if (s.length < 10 && k !== s.at(-1) && !(k === ' ' && (!s || s.length === 9))) s += k;
+  return s;
+}
+const ASK = {'move-left': 'Right INDEX pinch, slide LEFT', 'move-right': 'Right INDEX pinch, slide RIGHT', 'move-up': 'Right INDEX pinch, move UP', 'move-down': 'Right INDEX pinch, move DOWN',
+  'scroll-up': 'Right MIDDLE pinch, move UP', 'scroll-down': 'Right MIDDLE pinch, move DOWN', click: 'LEFT INDEX + right INDEX', double: 'Hold LEFT INDEX, tap right INDEX twice',
+  'drag-left': 'LEFT INDEX + right INDEX, slide LEFT', 'drag-right': 'LEFT INDEX + right INDEX, slide RIGHT', 'right-click': 'LEFT INDEX + right MIDDLE', escape: 'LEFT INDEX + right RING', 'new-tab': 'LEFT INDEX + right PINKY',
+  down: 'LEFT MIDDLE + right INDEX', up: 'LEFT MIDDLE + right MIDDLE', right: 'LEFT MIDDLE + right RING', left: 'LEFT RING + right INDEX',
+  'leader-only': 'LEFT INDEX only, right hand open', 'open-wave': 'No pinch, shift both hands around', rest: 'No pinch, hands resting'};
+const DRILL = {'hold-index': ['Right INDEX', 5], 'hold-pinky': ['Right PINKY', 5], 'hold-middle': ['Right MIDDLE', 3], 'hold-ring': ['Right RING', 3], 'hold-open': ['Right hand CURLED, no pinch', 3]};
+const LFING = ['INDEX', 'MIDDLE', 'RING', 'PINKY'], LEAD = [];  // leader drill: hold a left pinch, then the right one
+for (let l = 0; l < 4; l++) for (let r = 0; r < 4; r++) { const n = `lead-${l}-${r}`; LEAD.push(n); ASK[n] = `HOLD left ${LFING[l]}, THEN right ${LFING[r]}, hold both`; }
+for (const n in DRILL) ASK[n] = DRILL[n][0] + (n === 'hold-open' ? '. ' : ' pinch. ') + 'Slide and tilt it around';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// What each hand pinches, [left, right] finger (0 index .. 3 pinky), and which way the right hand goes.
+const PINCH = {'move-left': [null, 0, '←'], 'move-right': [null, 0, '→'], 'move-up': [null, 0, '↑'], 'move-down': [null, 0, '↓'], 'scroll-up': [null, 1, '↑'], 'scroll-down': [null, 1, '↓'],
+  click: [0, 0], double: [0, 0, '×2'], 'drag-left': [0, 0, '←'], 'drag-right': [0, 0, '→'], 'right-click': [0, 1], escape: [0, 2], 'new-tab': [0, 3],
+  down: [1, 0], up: [1, 1], right: [1, 2], left: [2, 0], 'leader-only': [0, null], 'open-wave': [null, null, '↔'], rest: null,
+  ...Object.fromEntries(LEAD.map(n => [n, [+n[5], +n[7]]])),
+  'hold-index': [null, 0, '↔'], 'hold-pinky': [null, 3, '↔'], 'hold-middle': [null, 1, '↔'], 'hold-ring': [null, 2, '↔'], 'hold-open': [null, null, '↔']};
+// Drawn as in a mirror: left hand on the left, thumbs inside.
+function hands(name) {
+  const one = (finger, right, mark) => {
+    const base = [124, 102, 80, 58], top = [42, 28, 35, 62], hit = finger !== null;
+    const line = (d, on) => `<path d="${d}" stroke="${on ? '#8a5a00' : '#b9bcc1'}" stroke-width="${on ? 17 : 14}" fill="none" stroke-linecap="round"/>`;
+    const fingers = base.map((x, i) => i === finger ? '' : line(`M${x} 125V${top[i]}`)).join('') + line('M122 178L166 118', hit) + (hit ? line(`M${base[finger]} 125Q${base[finger] + 12} 48 162 108`, true) : '');
+    return `<g transform="translate(${right ? 430 : 0} 0) scale(${right ? -1 : 1} 1)"><rect x="50" y="120" width="82" height="85" rx="22" fill="#d5d7da"/>${fingers}</g>` +
+      `<text x="${right ? 339 : 91}" y="232" text-anchor="middle">${right ? 'RIGHT' : 'LEFT'}${hit ? ' ' + ['index', 'middle', 'ring', 'pinky'][finger] : ''}</text>` + (right && mark ? `<text x="440" y="130" font-size="56" fill="#8a5a00">${mark}</text>` : '');
+  };
+  const p = PINCH[name];
+  return p ? `<svg viewBox="0 0 520 240" font-size="18" fill="#1d1f21">${one(p[0], false)}${one(p[1], true, p[2])}</svg>` : '';
+}
+const WAYS = ['Sit the way you normally would', 'Sit a bit closer', 'Sit a bit further back', 'Hands lower, elbows resting', 'Lean or turn a little to one side'];
+let lead = false, fix = false, paused = false, round = 0, dropped = false;
+// One camera clip; stop() gives the finished file.
+function clip() {
+  const mime = ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 8e6}), parts = [];
+  rec.ondataavailable = e => parts.push(e.data); rec.start();
+  return {kind: mime.includes('mp4') ? 'mp4' : 'webm', stop: () => new Promise(ok => { rec.onstop = () => ok(new Blob(parts)); rec.state === 'inactive' ? ok(new Blob(parts)) : rec.stop(); })};
+}
+const bar = (ms, color) => $('bar').animate([{width: '0%', background: color}, {width: '100%', background: color}], {duration: ms, fill: 'forwards'});
+// One pinch at a time: practise it, then record it 2 or 3 times in a row. Rest after every 5 pinches.
+async function record(token) {
+  const list = (lead ? [...LEAD] : Object.keys(fix ? DRILL : ASK).filter(n => fix || (!DRILL[n] && !LEAD.includes(n)))).sort(() => Math.random() - .5), long = fix ? 5000 : lead ? 3500 : 2600, times = n => fix ? DRILL[n][1] : lead ? 3 : ['escape', 'new-tab', 'right', 'left'].includes(n) ? 3 : 2;  // ring and pinky are the hard ones
+  const all = list.reduce((s, n) => s + times(n), 0), bad = [], live = () => mode === 'record' && token === takes, way = WAYS[round++ % WAYS.length];
+  const step = async (title, ms, color) => { $('status').textContent = title; $('prompt').style.color = color === GO ? '#1d1f21' : ''; bar(ms, color); await sleep(ms); return live(); };
+  const GO = '#8a5a00', WAIT = '#c9ccd0', TRY = '#7fa7d8';
+  let good = 0, kept = 0;
+  paused = true; $('pose').hidden = false;
+  for (let i = 0; i < list.length; i++) {
+    const name = list[i];
+    if (i && i % (fix ? 2 : 5) === 0) paused = true;
+    $('hands').innerHTML = hands(name); $('prompt').textContent = ASK[name];
+    if (paused) {
+      $('prompt').style.color = '#1d1f21'; $('prompt').textContent = i ? 'Rest. Press SPACE to go on' : 'Press SPACE to start';
+      $('status').textContent = `Pinch ${i + 1} of ${list.length}. ${i ? '' : way + ', hands on the cushion. '}First up: ${ASK[name]}`;
+      while (paused) { await sleep(100); if (!live()) return; }
+      $('prompt').textContent = ASK[name];
+    }
+    if (!await step(`Pinch ${i + 1} of ${list.length}. TRY IT a few times, not recording yet`, 6000, TRY)) return;
+    for (let k = 1; k <= times(name); k++) {
+      const gone = dropped ? ' (last clip deleted)' : ''; dropped = false;
+      if (!await step(`Clip ${k} of ${times(name)}. Open your hands${gone}`, 1800, WAIT)) return;
+      await post('/gesture', {name}); const film = clip();
+      if (!await step(`Clip ${k} of ${times(name)}. ${name === 'double' ? 'NOW' : 'NOW, and hold until the bar is full'}`, long, GO)) { film.stop(); return; }
+      const [r, file] = await Promise.all([post('/gesture-end', {keep: 1}), film.stop()]);
+      if (r.take) { await post('/gesture-video', {take: r.take, kind: film.kind}, file); kept++; }
+      if (r.right) good++; else bad.push(`${name}:  ${r.saw ?? 'no camera frames'}`);
+    }
+  }
+  $('pose').hidden = true; $('prompt').textContent = ''; $('status').textContent = 'Learning from your clips...';
+  const n = (await post('/learn-pinches')).takes; if (!live()) return;
+  $('status').textContent = `Round done: ${kept} clips saved, ${good} of ${all} read right before learning. It has now learned from ${n}. f for the finger drill, r for a full round, m for the mouse`;
+  $('prompt').textContent = bad.join(', ');
+}
+const PINCHES = ['OPEN', 'INDEX', 'MIDDLE', 'RING', 'PINKY'], COLORS = ['#9a9da2', '#1f7a3a', '#a020a0', '#0b5fc0', '#c43d00'];
+let hitAt = 0, hitDone = 0;
+function play(s, seen) {
+  const c = $('play').getContext('2d'), px = ([x, y]) => [x * 1600, y * 1600], old = s.history;
+  c.clearRect(0, 0, 1600, 900); c.textAlign = 'center'; c.textBaseline = 'middle';
+  const say = (t, y, size, color = '#1d1f21') => { c.font = `${size}px ui-monospace,Menlo,monospace`; c.fillStyle = color; c.fillText(t, 800, y); };
+  if (s.stage === 'open') {
+    $('status').textContent = !seen ? 'Cannot see both hands' : `Round ${s.round}, target ${s.done + 1} of ${s.of}`; $('prompt').textContent = 'No pinch. Spread, curl, tap, slide: anything but touching thumb to finger';
+    say('HANDS OPEN', 330, 90); say('keep them moving', 430, 34, '#5c6066');
+    c.fillStyle = '#ecedef'; c.fillRect(400, 500, 800, 30); c.fillStyle = '#1d1f21'; c.fillRect(400, 500, 800 * s.share, 30);
+    return s.closed[1] ? say(`I think I see ${PINCHES[s.read].toLowerCase()}`, 600, 30, '#c43d00') : 0;
+  }
+  if (s.target) {
+    if (s.done !== hitDone) { hitDone = s.done; hitAt = performance.now(); }
+    const [x, y] = px(s.target), r = s.size * 1600, hot = s.stage === 'hit';
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = hot ? COLORS[s.want] : '#fff'; c.fill(); c.lineWidth = 8; c.strokeStyle = COLORS[s.want]; c.stroke();
+    c.font = '30px ui-monospace,Menlo,monospace'; c.fillStyle = hot ? '#fff' : COLORS[s.want]; c.fillText(PINCHES[s.want], x, y);
+    const [a, b] = px(s.dot), fresh = performance.now() - hitAt < 250;
+    c.beginPath(); c.arc(a, b, fresh ? 34 : 16, 0, 7); c.fillStyle = s.closed[1] ? '#1d1f21' : '#9a9da2'; c.fill();
+    $('status').textContent = !seen ? 'Cannot see both hands' : `Round ${s.round}, target ${s.done + 1} of ${s.of}`;
+    $('prompt').textContent = hot ? s.note || `HIT: hold left INDEX, then pinch and HOLD right ${PINCHES[s.want]}${s.read && s.read !== s.want ? `   (I see ${PINCHES[s.read].toLowerCase()}, keep holding)` : ''}` : 'Steer with right INDEX: pinch, slide, let go, pinch again to go further';
+    return;
+  }
+  hitDone = 0; $('prompt').textContent = '';
+  if (s.stage === 'learn') { $('status').textContent = 'Learning from that round...'; return say('Learning...', 450, 60); }
+  $('status').textContent = !seen ? 'Cannot see both hands' : 'Ready when you are';
+  say(`Pinch BOTH index fingers to ${old.length ? 'play round ' + (s.round + 1) : 'start'}`, 120, 46);
+  if (!old.length) { say('Pinch right index and drag the dot onto the target.', 330, 34); say('Let go, hold left index, then pinch and HOLD the finger it names.', 400, 34); return say('OPEN means no pinch at all. I learn after every round.', 470, 34); }
+  const last = old.at(-1), miss = Object.entries(last.missed).filter(([, n]) => n).map(([k, n]) => `${PINCHES[k].toLowerCase()} ${n}`).join(', ');
+  say(`You: ${last.seconds} s a target      Me: ${last.read}% of hits read right, ${last.steer}% of steering`, 230, 32);
+  say(miss ? `I misread: ${miss}` : 'I read every hit right', 290, 30, '#5c6066');
+  old.slice(-10).forEach((h, i) => {  // one column per round: my reading score
+    const x = 330 + i * 100, high = 3.6 * h.read; c.fillStyle = '#1f7a3a'; c.fillRect(x, 780 - high, 64, high);
+    c.font = '26px ui-monospace,Menlo,monospace'; c.fillStyle = '#1d1f21'; c.fillText(h.read + '%', x + 32, 760 - high); c.fillText(h.seconds + 's', x + 32, 806);
+  });
+  say('bars: hits I read right   below: your time per target', 856, 26, '#5c6066');
+}
+// The binds: [action, name, left finger, right finger, steer]. steer: right index pinched first, then the left finger clicks.
+const BINDS = [['click', 'Left click', 1, 0, 1], ['right-click', 'Right click', 0, 0, 1], ['cmd-click', 'Command-click (link in new tab)', 3, 0, 1], ['home', 'Pointer to the middle of the screen', 2, 0, 1],
+  ['escape', 'Escape', 1, 0], ['enter', 'Enter', 1, 1], ['back', 'Back (cmd-[)', 1, 2], ['new-tab', 'New tab (cmd-T)', 1, 3],
+  ['down', 'Arrow down', 0, 0], ['up', 'Arrow up', 0, 1], ['left', 'Arrow left', 0, 2], ['right', 'Arrow right', 0, 3],
+  ['copy', 'Copy', 3, 0], ['paste', 'Paste', 3, 1], ['undo', 'Undo', 3, 2], ['backspace', 'Backspace', 3, 3],
+  ];
+const BIND_NAME = Object.fromEntries(BINDS.map(b => [b[0], b[1]])), FING = ['INDEX', 'MIDDLE', 'RING', 'PINKY'];
+const LEADS = {'leader-middle': 'Left middle: Escape, Enter, back, new tab', 'leader-index': 'Left index: arrows down, up, left, right',
+  'leader-ring': 'Left ring: centred', 'leader-pinky': 'Left pinky: copy, paste, undo, backspace'};
+for (const [a, , l, r, steer] of BINDS) PINCH['bind-' + a] = [l, r, steer ? '+' : ''];
+const how = b => b[4] ? `Pinch right INDEX (steering), then left ${FING[b[2]]}` : `Hold left ${FING[b[2]]}, then pinch right ${FING[b[3]]}`;
+// Real jobs on the real Mac: each is a few binds in a row, checked by what the mouse did. A bind's level (0..4) rises when done
+// first try and drops to 0 on a miss; jobs with low-level binds come up more. The picture of the current bind hides from
+// level 2 (recall it) and shows after 4 s or a miss. Levels stay in this browser.
+const JOBS = [
+  ['Bring the pointer back to the middle, then click', [['home', 'steer to a corner, then centre the pointer'], ['click', 'click where you are']]],
+  ['Copy the red word into the box', [['click', 'double-click "pancake" (first click)'], ['click', '(second click)'], ['copy', 'copy it'], ['click', 'click in the box'], ['paste', 'paste']]],
+  ['Fix a mistake in the box', [['click', 'click in the box'], ['paste', 'paste'], ['undo', 'undo that'], ['paste', 'paste again'], ['backspace', 'delete the last letter']]],
+  ['Send the form', [['click', 'click in the box'], ['paste', 'paste something'], ['enter', 'press Enter to send']]],
+  ['Jump down the page and come back', [['click', 'click "jump down the page"'], ['back', 'go back']]],
+  ['Read the list', [['click', 'click in the list'], ['down', 'arrow down'], ['down', 'arrow down again'], ['up', 'arrow up'], ['right', 'arrow right'], ['left', 'arrow left']]],
+  ['Open the right-click menu and dismiss it', [['right-click', 'right-click anywhere on this page'], ['escape', 'Escape to close the menu']]]];
+let drillState = null;
+function drillStart() {
+  drillState = {level: JSON.parse(localStorage.bindLevels || '{}'), job: null, at: 0, since: 0, seen: null, misses: 0, jobs: 0, clean: 0, note: '', last: null, missed: false};
+  drillNext();
+}
+function drillNext() {
+  const d = drillState, pool = JOBS.filter(j => j !== d.last);
+  const weight = j => j[1].reduce((s, [a]) => s + 2 ** (4 - Math.min(d.level[a] || 0, 4)), 0) / j[1].length, total = pool.reduce((s, j) => s + weight(j), 0);
+  let x = Math.random() * total; d.job = pool.find(j => (x -= weight(j)) < 0) || pool[0];
+  d.last = d.job; d.at = 0; d.since = performance.now(); d.jobMisses = 0; d.missed = false;
+}
+function binds(r) {
+  const d = drillState; if (!d) return;
+  if (d.seen === null) d.seen = r.did[0];
+  if (r.did[0] !== d.seen) {  // the mouse did something
+    d.seen = r.did[0]; const got = r.did[1], [want] = d.job[1][d.at];
+    if (got === want) {
+      d.level[want] = d.missed ? 0 : Math.min((d.level[want] || 0) + 1, 4); localStorage.bindLevels = JSON.stringify(d.level);
+      d.at++; d.since = performance.now(); d.missed = false; d.note = `✓ ${BIND_NAME[want]}`;
+      if (d.at === d.job[1].length) { d.jobs++; if (!d.jobMisses) d.clean++; d.note = `✓ done: ${d.job[0]}`; drillNext(); }
+    } else if (got !== 'click' || !BINDS.find(b => b[0] === want)?.[4]) {  // a stray click while aiming another click is fine
+      d.missed = true; d.misses++; d.jobMisses++; d.level[want] = 0; localStorage.bindLevels = JSON.stringify(d.level);
+      d.note = `✗ that did ${BIND_NAME[got] || got}. Wanted ${BIND_NAME[want]}`;
+    }
+  }
+  const [want, says] = d.job[1][d.at], b = BINDS.find(x => x[0] === want), lv = d.level[want] || 0, show = lv < 2 || d.missed || performance.now() - d.since > 4000;
+  const learnt = BINDS.filter(x => (d.level[x[0]] || 0) >= 3).length;
+  $('status').textContent = (!r.hands ? 'Cannot see both hands.  ' : '') + `${d.jobs} jobs done, ${d.clean} without a slip.  Learnt ${learnt} of ${BINDS.length} binds.  Seeing: left ${r.holding[0]}, right ${r.holding[1]}`;
+  $('prompt').textContent = `${d.job[0]}:  step ${d.at + 1} of ${d.job[1].length}, ${says}${show ? '   —   ' + how(b) : ''}`;
+  $('hands').innerHTML = show ? hands('bind-' + want) : '';
+  $('see').textContent = d.note;
+}
+// Each round is recorded on this Mac (hand points, pointer, camera clip) with these events, to tune the pointer on real aiming.
+const aimNote = (kind, more = {}) => aim?.events?.push({kind, wall: Date.now(), ...more});
+function aimRecord() {
+  const b = $('aim').getBoundingClientRect();
+  aim.events = [{kind: 'start', wall: Date.now(), box: [b.left + screenX, b.top + screenY + (outerHeight - innerHeight), b.width, b.height]}];
+  aim.film = clip(); post('/aim-start');
+}
+async function aimSave(kept) {
+  const film = aim.film, events = aim.events; aim.film = null;
+  const [r, file] = await Promise.all([post('/aim-end', {keep: kept ? 1 : 0}, JSON.stringify(events)), film.stop()]);
+  if (r.take) await post('/aim-video', {take: r.take, kind: film.kind}, file);
+}
+// Aim trainer on the real pointer: steer with the right index, click with the left middle. Rounds of 20 targets in three
+// sizes; a click on a target is a hit (time from when it showed), anywhere else a miss. Best rounds stay in this browser.
+const AIM = {sizes: [70, 45, 28], per: 20};
+let aim = null;
+function aimStart() {
+  const c = $('aim'); c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio;
+  aim = {stage: 'start', target: null, hits: [], misses: 0, n: 0, flash: null, best: JSON.parse(localStorage.aimBest || 'null')};
+  aimDraw();
+}
+function aimSpawn() {
+  const c = $('aim'), r = AIM.sizes[aim.n % 3] * devicePixelRatio, m = r + 20, old = aim.target;
+  let x, y;
+  do { x = m + Math.random() * (c.width - 2 * m); y = m + Math.random() * (c.height - 2 * m); } while (old && Math.hypot(x - old.x, y - old.y) < c.width * 0.25);
+  aim.target = {x, y, r, at: performance.now(), size: aim.n % 3};
+  aimNote('target', {x: x / c.width, y: y / c.height, r: r / c.width, size: aim.n % 3});
+}
+function aimLine() {
+  if (!aim) return '';
+  if (aim.stage === 'start') return 'Click the circle in the middle to start: steer with right INDEX, click with left MIDDLE';
+  if (aim.stage === 'done') return 'Round done. Click the circle to go again';
+  const med = aim.hits.length ? [...aim.hits].map(h => h.ms).sort((a, b) => a - b)[aim.hits.length >> 1] / 1e3 : 0;
+  return `Target ${aim.n + 1} of ${AIM.per}   ·   ${aim.hits.length} hits, ${aim.misses} misses   ·   ${med.toFixed(2)} s typical`;
+}
+function aimSummary() {
+  const h = aim.hits, med = a => a.length ? [...a].sort((p, q) => p - q)[a.length >> 1] / 1e3 : 0;
+  const acc = Math.round(100 * h.length / Math.max(h.length + aim.misses, 1)), time = med(h.map(x => x.ms));
+  return {acc, time, by: AIM.sizes.map((_, i) => med(h.filter(x => x.size === i).map(x => x.ms)))};
+}
+function aimDraw() {
+  const c = $('aim'), g = c.getContext('2d'), d = devicePixelRatio, W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H); g.textAlign = 'center'; g.textBaseline = 'middle';
+  const say = (t, y, size, color = '#1d1f21') => { g.font = `${size * d}px ui-monospace,Menlo,monospace`; g.fillStyle = color; g.fillText(t, W / 2, y); };
+  if (aim.stage !== 'play') {
+    aim.target = {x: W / 2, y: H / 2, r: 60 * d, start: true};
+    if (aim.stage === 'done') {
+      const s = aimSummary(), b = aim.best;
+      say(`${s.acc}% hits   ·   ${s.time.toFixed(2)} s a target`, H / 2 - 170 * d, 40);
+      say(`big ${s.by[0].toFixed(2)} s   medium ${s.by[1].toFixed(2)} s   small ${s.by[2].toFixed(2)} s`, H / 2 - 115 * d, 26, '#5c6066');
+      if (b) say(`best round: ${b.acc}% hits, ${b.time.toFixed(2)} s a target`, H / 2 + 120 * d, 24, '#5c6066');
+    }
+    else say('Steer with right INDEX, click with left MIDDLE', H / 2 - 120 * d, 30);
+  }
+  const t = aim.target;
+  if (t) {
+    for (const [k, col] of [[1, '#c43d00'], [0.66, '#fff'], [0.33, '#c43d00']]) { g.beginPath(); g.arc(t.x, t.y, t.r * k, 0, 7); g.fillStyle = col; g.fill(); }
+    if (t.start) say(aim.stage === 'done' ? 'AGAIN' : 'START', t.y, 20, '#fff');
+  }
+  if (aim.flash && performance.now() - aim.flash.at < 300) {
+    const f = aim.flash; g.beginPath(); g.arc(f.x, f.y, 14 * d, 0, 7); g.strokeStyle = f.hit ? '#1f7a3a' : '#9a9da2'; g.lineWidth = 4 * d; g.stroke();
+    requestAnimationFrame(() => aim && mode === 'aim' && aimDraw());
+  }
+}
+$('aim').addEventListener('mousedown', e => {
+  if (!aim) return;
+  const c = $('aim'), b = c.getBoundingClientRect(), x = (e.clientX - b.left) * c.width / b.width, y = (e.clientY - b.top) * c.height / b.height, t = aim.target;
+  const hit = t && Math.hypot(x - t.x, y - t.y) <= t.r;
+  aim.flash = {x, y, hit, at: performance.now()};
+  if (aim.stage === 'play') aimNote(hit ? 'hit' : 'miss', {x: x / c.width, y: y / c.height});
+  if (aim.stage !== 'play') {
+    if (hit) { aim.stage = 'play'; aim.hits = []; aim.misses = 0; aim.n = 0; aim.target = null; aimRecord(); aimSpawn(); }
+  } else if (hit) {
+    aim.hits.push({ms: performance.now() - t.at, size: t.size}); aim.n++;
+    if (aim.n >= AIM.per) {
+      aim.stage = 'done'; const s = aimSummary(); aimNote('end', s); aimSave(true);
+      if (!aim.best || s.acc > aim.best.acc || s.acc === aim.best.acc && s.time < aim.best.time) { aim.best = s; localStorage.aimBest = JSON.stringify(s); }
+    } else aimSpawn();
+  } else aim.misses++;
+  aimDraw();
+});
+// Move trainer: centre with the left ring, reposition the open right hand, close where it is comfortable, slide one way.
+// Each step goes on by itself. No click needed: resting on the target counts. Sprints of 20, up and down three times as often, weak
+// directions more. A direction gets smaller, further targets as it gets quick and straight. Every sprint is saved on this Mac
+// (hand points, no video), and the app learns from it which way this hand really pushes (steer.py).
+const FLOW = {up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], 'up left': [-.7, -.7], 'up right': [.7, -.7], 'down left': [-.7, .7], 'down right': [.7, .7]};
+const SPRINT = 20, FLOW_SIZE = [48, 38, 30, 23, 17], FLOW_FAR = [.75, .85, 1, 1.1, 1.2];
+const keyed = {n: null, at: -1e9};  // the mouse's action count, and when it last sent a real Escape
+let flow = null;
+function flowStart() {
+  const c = $('flow'); c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio;
+  flow = {step: 'centre', way: null, did: null, at: null, from: null, path: [], open: 0, on: 0, begun: 0, done: 0, note: '', says: '', sprint: [], book: JSON.parse(localStorage.flowBook2 || '{}'), best: +localStorage.flowBest || 0};
+  flowNext(); flowDraw(); flowRecord();
+}
+const flowNote = (kind, more = {}) => flow?.events?.push({kind, wall: Date.now(), ...more});
+function flowRecord() { flow.events = [{kind: 'start', what: 'move', wall: Date.now(), box: [0, 0, innerWidth, innerHeight]}]; post('/aim-start').catch(() => {}); }
+// End of a sprint, or leaving in the middle of one: keep what was recorded
+async function flowSave(whole) {
+  const f = flow, events = f?.events; if (!events) return; f.events = null;
+  const r = await post('/aim-end', {keep: whole ? 1 : 0, learn: whole ? 1 : 0}, JSON.stringify(events)).catch(() => null);
+  if (flow === f && whole) { f.says = r?.says || ''; flowRecord(); }
+}
+function flowNext() {
+  const f = flow, pool = Object.keys(FLOW).filter(k => k !== f.way), w = k => { const b = f.book[k]; return (k === 'up' || k === 'down' ? 3 : 1) * (b ? 1 + Math.min(b.off / 12, 3) + Math.min(b.s, 3) : 4); };
+  let x = Math.random() * pool.reduce((a, k) => a + w(k), 0);
+  f.way = pool.find(k => (x -= w(k)) < 0) ?? pool[0]; Object.assign(f, {step: 'centre', path: [], from: null, won: 0, missed: 0});
+}
+const flowLevel = () => Math.min(flow.book[flow.way]?.level ?? 0, FLOW_SIZE.length - 1);
+// Target in window pixels, measured from where the slide starts
+function flowTarget() {
+  const [x, y] = FLOW[flow.way], b = $('flow').getBoundingClientRect(), o = flow.from ?? {x: innerWidth / 2, y: innerHeight / 2}, k = FLOW_FAR[flowLevel()], r = FLOW_SIZE[flowLevel()];
+  const fit = Math.min(1, x ? (Math.min(o.x, innerWidth - o.x) - r) / (Math.abs(x) * innerWidth * .27 * k) : 1, y ? ((y < 0 ? o.y - b.top : innerHeight - o.y) - r - 6) / (Math.abs(y) * b.height * .36 * k) : 1);
+  const reach = Math.min(innerWidth * .27, x ? 1e9 : b.height * .36, y ? b.height * .36 : 1e9) * k * Math.max(fit, .2);  // shorter near an edge, never bent
+  return {x: o.x + x * reach, y: o.y + y * reach, r};
+}
+function flowStep(r) {
+  const f = flow; if (!f) return;
+  const now = performance.now(), fired = f.did !== null && r.did[0] !== f.did ? r.did[1] : null; f.did = r.did[0];
+  const right = r.holding[1], steering = r.mouse === 'move' || r.mouse === 'home';
+  if (f.won && now - f.won > 250) flowNext();
+  if (fired === 'home') { if (f.won) flowNext(); Object.assign(f, {step: 'open', open: 0, from: null, path: []}); }  // centring starts the move over, whenever it comes
+  else if (f.won) ;
+  else if (f.step === 'open') {
+    f.open = right === 'open' && r.hands ? f.open || now : 0;
+    if (f.open && now - f.open > 150) f.step = 'close';
+  } else if (f.step === 'close') {
+    if (steering && f.at) { Object.assign(f, {step: 'slide', from: {...f.at}, path: [{...f.at}], begun: now, on: 0}); const t = flowTarget(); flowNote('slide', {way: f.way, level: flowLevel(), dx: (t.x - f.from.x) / innerWidth, dy: (t.y - f.from.y) / innerWidth}); }
+  } else if (f.step === 'slide' && f.at) {
+    const t = flowTarget(), p = f.at, last = f.path.at(-1); if (Math.hypot(p.x - last.x, p.y - last.y) > 2) f.path.push({...p});
+    f.on = Math.hypot(p.x - t.x, p.y - t.y) <= t.r ? f.on || now : 0;
+    if (f.on && now - f.on > 150) flowHit(now);
+    else if (right === 'open') { f.missed++; flowNote('short', {way: f.way}); flowMark(false); Object.assign(f, {step: 'centre', note: 'Let go before the dot. Centre, same one again', path: [], from: null}); }
+  }
+  $('status').textContent = !r.allowed ? 'macOS is blocking the mouse. Start the app from your own terminal, or allow that terminal in System Settings > Privacy & Security > Accessibility' : (!r.hands ? 'Cannot see both hands.  ' : '') + `sprint ${f.sprint.length} of ${SPRINT}   ·   seeing: left ${r.holding[0]}, right ${right}`;
+  flowDraw();
+}
+function flowHit(now) {
+  const f = flow, s = (now - f.begun - 150) / 1e3, off = flowOff(), b = f.book[f.way];
+  f.book[f.way] = {...(b ? {s: .7 * b.s + .3 * s, off: .7 * b.off + .3 * Math.abs(off), n: b.n + 1} : {s, off: Math.abs(off), n: 1}), level: b?.level ?? 0, row: b?.row ?? 0};
+  flowNote('hit', {way: f.way, s, off}); f.sprint.push(s); f.done++; f.won = now; flowMark(!f.missed && s < 1.5 && Math.abs(off) < 20);
+  f.note = `✓ ${f.way}: ${s.toFixed(1)} s, set off ${Math.abs(off).toFixed(0)}° ${Math.abs(off) < 10 ? 'from straight, good' : off > 0 ? 'too far clockwise' : 'too far anticlockwise'}`;
+  if (f.sprint.length < SPRINT) return;
+  const mid = [...f.sprint].sort((a, b) => a - b)[SPRINT >> 1]; f.note = `SPRINT DONE: ${mid.toFixed(2)} s a move` + (f.best && mid >= f.best ? `   (best ${f.best.toFixed(2)})` : '   NEW BEST');
+  if (!f.best || mid < f.best) localStorage.flowBest = f.best = mid;
+  f.sprint = []; f.says = 'Checking which way your hand pushes...'; flowSave(true);
+}
+// Two quick straight ones in a row: that direction gets harder. One let go too early: easier.
+function flowMark(good) {
+  const f = flow, b = f.book[f.way] ??= {s: 3, off: 30, n: 0, level: 0, row: 0};
+  b.row = good ? b.row + 1 : 0; if (b.row >= 2) { b.level = Math.min(b.level + 1, FLOW_SIZE.length - 1); b.row = 0; }
+  if (f.missed && !good && f.step === 'slide' && !f.won) b.level = Math.max(b.level - 1, 0);
+  localStorage.flowBook2 = JSON.stringify(f.book);
+}
+// Degrees between the first third of the slide and the straight line to the target, + = clockwise on screen
+function flowOff() {
+  const f = flow, t = flowTarget(), o = f.from, far = Math.hypot(t.x - o.x, t.y - o.y) / 3, p = f.path.find(q => Math.hypot(q.x - o.x, q.y - o.y) >= far) ?? f.path.at(-1);
+  const d = (Math.atan2(p.y - o.y, p.x - o.x) - Math.atan2(t.y - o.y, t.x - o.x)) * 180 / Math.PI;
+  return ((d + 540) % 360) - 180;
+}
+function flowDraw() {
+  const f = flow, c = $('flow'), g = c.getContext('2d'), d = devicePixelRatio, b = c.getBoundingClientRect(), X = x => (x - b.left) * d, Y = y => (y - b.top) * d;
+  g.clearRect(0, 0, c.width, c.height); g.textBaseline = 'middle'; g.lineCap = 'round';
+  const say = (t, x, y, size, col = '#1d1f21', side = 'left') => { g.font = `${size * d}px ui-monospace,Menlo,monospace`; g.fillStyle = col; g.textAlign = side; g.fillText(t, x * d, y * d); };
+  const o = f.from ?? {x: innerWidth / 2, y: innerHeight / 2}, t = flowTarget(), live = f.step === 'slide' || f.won;
+  g.beginPath(); g.moveTo(X(o.x), Y(o.y)); g.lineTo(X(t.x), Y(t.y)); g.lineWidth = 10 * d; g.strokeStyle = live ? '#bcd8ff' : '#eceef0'; g.stroke();
+  g.beginPath(); g.arc(X(t.x), Y(t.y), t.r * d, 0, 7); g.fillStyle = f.won ? '#1f7a3a' : live ? '#c43d00' : '#e4d5cd'; g.fill();
+  g.beginPath(); g.arc(X(o.x), Y(o.y), 9 * d, 0, 7); g.fillStyle = '#9a9da2'; g.fill();
+  if (f.path.length > 1) { g.beginPath(); f.path.forEach((p, i) => i ? g.lineTo(X(p.x), Y(p.y)) : g.moveTo(X(p.x), Y(p.y))); g.lineWidth = 4 * d; g.strokeStyle = '#0070ff'; g.stroke(); }
+  const steps = [['centre', '1  Tap left RING: pointer to the middle'], ['open', '2  Right hand OPEN: move it to a comfortable spot'], ['close', '3  Close right INDEX right there'], ['slide', `4  Slide ${f.way.toUpperCase()} and rest on the dot`]];
+  steps.forEach(([k, s], i) => { const on = k === f.step && !f.won; say(s, 30, 34 + i * 34, on ? 25 : 18, on ? '#0070ff' : '#9a9da2'); });
+  say(f.note, 30, 34 + 4 * 34, 18, f.won ? '#1f7a3a' : '#8a5a00'); say(f.says, 30, 34 + 5 * 34, 16, '#5c6066');
+  Object.keys(FLOW).forEach((k, i) => { const s = f.book[k]; say(`${k.padEnd(10)} ${s?.n ? `${s.s.toFixed(1)} s ${s.off.toFixed(0).padStart(3)}° off  level ${s.level + 1}` : '-'}`, innerWidth - 380, 24 + i * 22, 14, '#5c6066'); });
+}
+// A left pinch misread as the index right-clicks: Chrome's menu came up and the next click opened View Page Source.
+addEventListener('contextmenu', e => { if (['flow', 'aim', 'form'].includes(mode)) e.preventDefault(); });
+addEventListener('mousemove', e => { if (flow) flow.at = {x: e.clientX, y: e.clientY}; });
+// Calibration: draw a cross with the steering pinch, 3 slow comfortable strokes each way. The pointer stays put (pretend
+// mouse); each stroke's raw hand travel is kept, and the fit gives the hand's own axes and a gain per direction.
+const CAL_DIRS = ['up', 'right', 'down', 'left', 'up', 'right', 'down', 'left', 'up', 'right', 'down', 'left'];
+const CAL_WAY = {up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0]};
+let cal = null;
+function calibStart() {
+  const c = $('calib'); c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio;
+  cal = {seen: null, got: [], note: '', fit: null}; calibDraw();
+}
+function calibStep(r) {
+  if (!cal) return;
+  if (cal.seen === null) cal.seen = r.stroke[0];
+  if (r.stroke[0] !== cal.seen && !cal.fit) {
+    cal.seen = r.stroke[0]; const [, dx, dy, ms] = r.stroke, want = CAL_DIRS[cal.got.length], w = CAL_WAY[want];
+    const len = Math.hypot(dx, dy), along = (dx * w[0] + dy * w[1]) / Math.max(len, 1e-9);  // cos of the angle to the asked way, in the picture
+    if (len < 0.04) cal.note = 'Too short: slide further, a full comfortable reach';
+    else if (along < 0.5) cal.note = `That went the wrong way for ${want.toUpperCase()}: try again`;
+    else { cal.got.push([want, dx, dy]); cal.note = `✓ ${want} (${Math.round(Math.acos(Math.min(along, 1)) * 180 / Math.PI)}° off straight, ${(ms / 1e3).toFixed(1)} s)`; }
+    if (cal.got.length === CAL_DIRS.length) post('/calib-save', {}, JSON.stringify(cal.got)).then(f => { cal.fit = f; calibDraw(); });
+    calibDraw();
+  }
+  const want = CAL_DIRS[cal.got.length];
+  $('status').textContent = (!r.hands ? 'Cannot see both hands.  ' : '') + (cal.fit ? 'Calibrated. Press a for the aim trainer to feel it, k to do it again, x to clear it' :
+    `Stroke ${cal.got.length + 1} of ${CAL_DIRS.length}: pinch right INDEX, slide ${want.toUpperCase()} slowly, a full comfortable reach, let go`) + `   ·   seeing: left ${r.holding[0]}, right ${r.holding[1]}`;
+  $('prompt').textContent = cal.note;
+}
+function calibDraw() {
+  const c = $('calib'), g = c.getContext('2d'), d = devicePixelRatio, W = c.width, H = c.height, cx = W / 2, cy = H / 2, arm = Math.min(W, H) * 0.38;
+  g.clearRect(0, 0, W, H); g.lineCap = 'round';
+  const want = cal.fit ? null : CAL_DIRS[cal.got.length];
+  for (const [k, [x, y]] of Object.entries(CAL_WAY)) {
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + x * arm, cy + y * arm); g.lineWidth = (k === want ? 26 : 14) * d; g.strokeStyle = k === want ? '#0070ff' : '#e4e6e9'; g.stroke();
+  }
+  const scale = arm / 0.25;  // a quarter pad width reaches the end of an arm
+  for (const [k, dx, dy] of cal.got) {  // strokes as the hand made them, mirrored like the camera picture would not be: right is right
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + dx * scale, cy + dy * scale); g.lineWidth = 4 * d; g.strokeStyle = '#c43d00'; g.stroke();
+  }
+  g.textAlign = 'center'; g.fillStyle = '#1d1f21'; g.font = `${24 * d}px ui-monospace,Menlo,monospace`;
+  if (want) g.fillText(want.toUpperCase(), cx + CAL_WAY[want][0] * (arm + 50 * d), cy + CAL_WAY[want][1] * (arm + 50 * d) + 8 * d);
+  const f = cal.fit;
+  if (f && !f.error) {
+    const line = (t, y) => g.fillText(t, cx, y);
+    line(`your "up" leans ${Math.abs(f.tilt.up).toFixed(0)}° ${f.tilt.up >= 0 ? 'right' : 'left'}, your sideways ${Math.abs(f.tilt.side).toFixed(0)}° ${f.tilt.side >= 0 ? 'down to the right' : 'up to the right'}`, 50 * d);
+    line(`gain   up ${f.gain.up.toFixed(2)}×   down ${f.gain.down.toFixed(2)}×   left ${f.gain.left.toFixed(2)}×   right ${f.gain.right.toFixed(2)}×`, 90 * d);
+  } else if (f?.error) g.fillText('Could not fit: ' + f.error, cx, 50 * d);
+}
+// The binds table, read from the app (mouse.py ACTS, CHORDS, LABELS), so it always shows the binds in use. It also refills
+// BINDS, so the binds drill follows any change too.
+async function loadTable() {
+  const t = await (await fetch('/binds')).json(), F = t.fingers, cell = 'style="padding:4px 10px;border-bottom:1px solid #e4e6e9"';
+  BINDS.length = 0;
+  t.chords.forEach((a, l) => BINDS.push([a, t.labels[a] || a, l, 0, 1]));
+  for (const [l, r, a] of t.acts) if (l !== null && a !== 'move' && a !== 'scroll') BINDS.push([a, t.labels[a] || a, l, r]);
+  for (const b of BINDS) { BIND_NAME[b[0]] = b[1]; PINCH['bind-' + b[0]] = [b[2], b[3], b[4] ? '+' : '']; }
+  const leaders = [...new Set(t.acts.filter(x => x[0] !== null).map(x => x[0]))].sort((a, b) => (a === 1 ? -1 : b === 1 ? 1 : a - b));  // middle (main) first
+  const find = (l, r) => t.acts.find(x => x[0] === l && x[1] === r)?.[2];
+  let h = `<b>Right hand alone</b><table>${t.acts.filter(x => x[0] === null).map(([, r, a]) => `<tr><td ${cell}>right ${F[r]}</td><td ${cell}>${t.labels[a] || a}</td></tr>`).join('')}</table>`;
+  h += `<br><b>Right hand open, tap left alone</b><table>${(t.taps || []).map(([l, a]) => `<tr><td ${cell}>left ${F[l]} tap</td><td ${cell}>${t.labels[a] || a}</td></tr>`).join('')}${t.gone ? `<tr><td ${cell} colspan="2">${t.gone}</td></tr>` : ''}</table>`;
+  h += `<br><b>While right INDEX steers, pinch left:</b><table><tr>${t.chords.map((a, l) => `<td ${cell}>left ${F[l]}<br><b>${t.labels[a] || a}</b></td>`).join('')}</tr></table>`;
+  h += `<br><b>Right hand open: hold a left pinch, then pinch right</b><table><tr><th ${cell}>left held</th>${F.map(f => `<th ${cell}>right ${f}</th>`).join('')}</tr>`;
+  for (const l of leaders) h += `<tr><th ${cell}>${F[l]}</th>${F.map((_, r) => `<td ${cell}>${find(l, r) ? t.labels[find(l, r)] || find(l, r) : '—'}</td>`).join('')}</tr>`;
+  $('table').innerHTML = h + '</table><div style="color:#5c6066;margin-top:8px">? or the button hides this</div>';
+}
+loadTable().catch(() => {});
+// The page is read fresh on every load, the app only when it starts: say so when the app is behind its files.
+async function checkOld() {
+  const t = await (await fetch('/binds')).json().catch(() => null); if (!t) return;
+  let b = $('old'); if (!b) { b = document.createElement('div'); b.id = 'old'; b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:50;background:#c43d00;color:#fff;padding:6px 20px;font-size:17px;text-align:center'; document.body.append(b); }
+  b.hidden = t.old === false; b.textContent = 'The app is older than its files. In its terminal: Ctrl+C, then  sh ~/code/github_repos/couch_typing/live/run.sh  , then reload';
+}
+checkOld().catch(() => {}); setInterval(() => checkOld().catch(() => {}), 15000);
+// Coach: asks for a pinch, shows how sure the reader is, and takes corrections. Space freezes the last 10 s; drag over a hand's
+// strip where it was wrong, then say what the hand did. The reader learns from it and the frozen strip is read again.
+const CF = ['index', 'middle', 'ring', 'pinky'], CCOL = ['#8a8d92', '#0070ff', '#d45500', '#0a8f4d', '#b0208f'], CNAME = ['open', ...CF];
+const CASK = [...[1, 2, 3, 0].map(k => [k, null]), ...[0, 1, 2, 3].map(k => [null, k]), [1, 1], [1, 0], [0, 0], [2, 0], [3, 0], [null, null]], CREST = CASK.length - 1;  // the last: rest, no pinch at all
+const casks = ([l, r]) => l === null && r === null ? 'REST. Hands open, NO pinch. Shift them around, thumb behind the index' : l !== null && r !== null ? `HOLD left ${CF[l]}, then TAP right ${CF[r]}` : l !== null ? `TAP left ${CF[l]}` : `TAP right ${CF[r]}`;
+let coach = null;
+async function coachStart() {
+  await post('/coach');
+  const top = document.querySelector('header').getBoundingClientRect().bottom + 8;
+  document.body.style.setProperty('--coach-top', top + 'px'); $('coach').style.top = top + 'px'; $('coach').style.height = `calc(100vh - ${top + 10}px)`;
+  coach = {at: 0, H: [], asks: [], back: [], frozen: false, sel: null, drag: null, says: '', busy: false, weak: JSON.parse(localStorage.coachWeak || '{}'), marks: 0, done: 0};
+  coachAsk(CREST);
+}
+// The next pinch comes by itself once the one asked for was read. Those that took several tries come back more often.
+function coachAsk(k) {
+  Object.assign(coach, {at: k, miss: 0, armed: false, run: 0, try: null, won: 0, rest: null, sent: false, teach: false}); coachDraw();
+}
+function coachPick() {
+  const pool = CASK.map((_, i) => i).filter(i => i !== coach.at), weight = i => i === CREST ? 5 : 1 + 2 * Math.min(coach.weak[i] ?? 1, 3);
+  let x = Math.random() * pool.reduce((a, i) => a + weight(i), 0);
+  return pool.find(i => (x -= weight(i)) < 0) ?? pool[0];
+}
+const coachTeach = () => { if (coach.at !== CREST && !coach.sent) Object.assign(coach, {teach: true, rest: null, won: 0}); };
+function coachNext() { coach.back.push(coach.at); coachAsk(coachPick()); }
+function coachBack() { if (coach.back.length) coachAsk(coach.back.pop()); }
+const askAt = t => { let k = coach.at; for (const a of coach.asks) if (a.t <= t) k = a.k; return CASK[k]; };
+function coachStep(c) {
+  if (!coach || coach.frozen) return;
+  const o = coach; o.H.push(c); while (o.H.length && o.H[0].t < c.t - 10000) o.H.shift();
+  if (o.asks.at(-1)?.k !== o.at) o.asks.push({t: c.t, k: o.at});
+  while (o.asks.length > 1 && o.asks[1].t < c.t - 11000) o.asks.shift();
+  const [l, r] = CASK[o.at], hand = r !== null ? 1 : 0, seen = c.p[0] && c.p[1], open = c.app[0] === null && c.app[1] === null;
+  if (o.at === CREST || o.teach) {  // 1.5 s to settle, then 8 s in which the hands do what was asked: nothing, or hold the pinch
+    if (o.sent) { if (!o.busy && o.sent === 'back') { if (o.teach) coachAsk(o.at); else coachNext(); } }
+    else if (!seen) o.rest = null;
+    else {
+      o.rest = o.rest ?? c.t; const s = c.t - o.rest;
+      if (s > 1500 && !open && !o.teach) o.miss++;
+      if (s > 9500) { o.sent = 'out'; coachDo(o.teach ? 'teach' : 'rest', {a: o.rest + 1500, b: c.t, l: l ?? '', r: r ?? ''}).then(() => { if (coach === o && o.sent) o.sent = 'back'; }); }
+    }
+  } else if (o.won) { if (c.t - o.won > 250) coachNext(); }  // a short tick on screen, then the next one
+  else if (!seen) { o.try = null; o.run = 0; o.armed = false; }  // hands leaving the cushion count for nothing
+  else if (!o.armed) o.armed = open;  // the last pinch must be let go first
+  else {
+    const ok = (l === null || c.app[0] === l && c.p[0][l + 1] > .5) && (r === null || c.app[1] === r && c.p[1][r + 1] > .5);
+    o.run = ok ? o.run + 1 : 0;
+    if (c.app[hand] !== null) o.try = o.try ?? c.t;
+    if (o.run >= 2) {
+      o.won = c.t; o.done++; o.weak[o.at] = ((o.weak[o.at] ?? 1) + o.miss) / 2; localStorage.coachWeak = JSON.stringify(o.weak);
+      post('/dlog', {m: `coach ok ${casks(CASK[o.at])} after ${Math.round(c.t - o.try)} ms, ${o.miss} misses`}).catch(() => {});
+    } else if (c.app[hand] === null && o.try !== null) {  // closed and opened again without being read as asked
+      o.miss++; o.try = null; if (o.miss >= 3) coachTeach(); post('/dlog', {m: `coach miss ${casks(CASK[o.at])}`}).catch(() => {});
+    }
+  }
+  coachDraw();
+}
+async function coachDo(what, more = {}) {
+  const r = await post('/coach-do', {what, ...more}).catch(e => ({says: 'No answer: ' + e.message}));
+  if (!coach) return;
+  if (r.frames && coach.frozen) coach.H = r.frames;
+  coach.says = r.says || ''; coach.busy = !!r.busy; coach.marks = r.marks ?? coach.marks; coachDraw();
+  if (coach.busy && !coach.poll) { coach.poll = true; setTimeout(() => { if (coach) { coach.poll = false; coachDo('look'); } }, 700); }
+}
+function coachFreeze() {
+  coach.frozen = !coach.frozen; coach.sel = null;
+  if (!coach.frozen) { coach.H = []; coach.asks = []; coachAsk(coach.at); }
+  return coachDo(coach.frozen ? 'freeze' : 'go');
+}
+function coachMark(finger) {
+  const s = coach?.sel; if (!s || !coach.frozen) return;
+  coach.sel = null;
+  return coachDo('mark', {hand: s.hand, finger, a: Math.min(s.a, s.b), b: Math.max(s.a, s.b), asked: casks(askAt((s.a + s.b) / 2))});
+}
+function coachDraw() {
+  const c = coach, now = c.H.at(-1), ask = CASK[c.at];
+  $('cTitle').textContent = c.teach ? `TEACH ME. HOLD ${ask.map((k, h) => k === null ? null : `${h ? 'right' : 'left'} ${CF[k]}`).filter(Boolean).join(' + ')} and move around` : (c.won ? '✓ ' : '') + casks(ask); $('cTitle').style.color = c.won ? '#0a7d33' : '';
+  $('cCount').textContent = c.frozen ? (c.sel ? 'What was the hand really doing there?' : 'FROZEN. Drag over a strip where the reading was wrong') : `${c.done} read right` + (c.miss ? `   ·   ${c.miss} missed on this one${c.miss > 2 ? ': press space and show me' : ''}` : '');
+  if (!c.frozen && (c.at === CREST || c.teach)) { const s = c.rest === null ? 0 : (c.H.at(-1).t - c.rest) / 1e3; $('cCount').textContent = c.sent ? 'Relax, I am checking that' : c.rest === null ? 'Put both hands on the cushion' : s < 1.5 ? (c.teach ? 'Pinch now and keep holding...' : 'Settle...') : `${Math.max(9.5 - s, 0).toFixed(0)} s left` + (c.miss && !c.teach ? '   ·   I am reading false pinches, keep doing that' : ''); }
+  $('cSays').textContent = (c.busy ? 'Learning...  ' : '') + c.says + (c.marks ? `   (${c.marks} marks this sitting)` : '');
+  $('cPick').style.visibility = c.sel ? 'visible' : 'hidden';
+  $('cFreeze').textContent = c.frozen ? 'continue (space)' : 'that was wrong (space)';
+  const cv = $('cStrip'), x = cv.getContext('2d'), W = cv.width, HH = cv.height / 2, end = now?.t ?? 0, px = t => W - (end - t) / 10000 * W;
+  x.clearRect(0, 0, W, cv.height); x.font = '26px ui-monospace, monospace';
+  for (const h of [0, 1]) {
+    const top = h * HH, y = p => top + HH - 14 - p * (HH - 64);
+    x.fillStyle = '#f5f6f7'; x.fillRect(0, top + 44, W, HH - 52);
+    for (let i = 0; i < c.H.length; i++) {
+      const f = c.H[i], a = px(f.t), w = Math.max(px(c.H[i + 1]?.t ?? f.t + 33) - a, 1) + 1;
+      if (!f.p[h]) { x.fillStyle = '#d0d2d5'; x.fillRect(a, top + 44, w, HH - 52); }
+      else if (f.app[h] !== null) { x.fillStyle = CCOL[f.app[h] + 1] + '30'; x.fillRect(a, top + 44, w, HH - 52); }
+    }
+    for (let k = 0; k < 5; k++) {
+      x.strokeStyle = CCOL[k]; let pen = false, wide = null;
+      for (const f of c.H) {
+        if (!f.p[h]) { if (pen) x.stroke(); pen = false; continue; }
+        const thick = askAt(f.t)[h] === k - 1, X = px(f.t), Y = y(f.p[h][k]);
+        if (pen && thick !== wide) { x.lineTo(X, Y); x.stroke(); pen = false; }
+        if (!pen) { x.beginPath(); x.lineWidth = thick ? 7 : 2; x.moveTo(X, Y); pen = true; wide = thick; } else x.lineTo(X, Y);
+      }
+      if (pen) x.stroke();
+    }
+    x.font = '20px ui-monospace, monospace';
+    for (const a of c.asks) {  // what was asked from here on
+      const X = Math.max(px(a.t), 0), f = CASK[a.k][h];
+      x.fillStyle = '#1d1f21'; if (px(a.t) > 0) x.fillRect(X, top + 44, 2, HH - 52);
+      if (f !== null) { x.fillStyle = CCOL[f + 1]; x.fillText(CF[f], X + 6, top + 64); }
+    }
+    x.font = '26px ui-monospace, monospace';
+    const p = now?.p[h], best = p ? p.indexOf(Math.max(...p)) : -1;
+    x.fillStyle = best < 0 ? '#c43d00' : CCOL[best]; x.fillText(`${h ? 'RIGHT' : 'LEFT'}  ${best < 0 ? 'cannot see this hand' : `${CNAME[best]} ${Math.round(100 * p[best])}%`}`, 8, top + 32);
+    if (p && ask[h] !== null) { x.fillStyle = CCOL[ask[h] + 1]; x.fillText(`asked: ${CF[ask[h]]} ${Math.round(100 * p[ask[h] + 1])}%`, 520, top + 32); }
+    if (c.sel?.hand === h) { const a = px(Math.min(c.sel.a, c.sel.b)), b = px(Math.max(c.sel.a, c.sel.b)); x.fillStyle = 'rgba(224,192,0,.35)'; x.fillRect(a, top + 44, b - a, HH - 52); x.strokeStyle = '#1d1f21'; x.lineWidth = 3; x.strokeRect(a, top + 44, b - a, HH - 52); }
+  }
+}
+{
+  const cv = $('cStrip'), at = e => { const b = cv.getBoundingClientRect(), end = coach.H.at(-1)?.t ?? 0; return {t: end - (1 - Math.min(Math.max((e.clientX - b.left) / b.width, 0), 1)) * 10000, hand: e.clientY - b.top > b.height / 2 ? 1 : 0}; };
+  cv.onpointerdown = e => { if (!coach?.frozen) return; cv.setPointerCapture(e.pointerId); const p = at(e); coach.drag = true; coach.sel = {hand: p.hand, a: p.t, b: p.t}; coachDraw(); };
+  cv.onpointermove = e => { if (coach?.drag && coach.sel) { coach.sel.b = at(e).t; coachDraw(); } };
+  cv.onpointerup = () => { if (!coach?.drag) return; coach.drag = false; if (coach.sel && Math.abs(coach.sel.a - coach.sel.b) < 60) coach.sel = null; coachDraw(); };
+  CNAME.forEach((n, k) => { const b = document.createElement('button'); b.textContent = `${n} (${k})`; b.style.borderColor = CCOL[k]; b.onclick = () => { b.blur(); coachMark(k); }; $('cPick').append(b, ' '); });
+  $('cFreeze').onclick = () => coachFreeze(); $('cPrev').onclick = () => { if (!coach.frozen) coachBack(); }; $('cNext').onclick = () => { if (!coach.frozen) coachNext(); }; $('cTeach').onclick = () => { if (!coach.frozen) coachTeach(); }; $('cUndo').onclick = () => coachDo('undo');
+}
+function coachKey(e) {
+  const k = e.key;
+  if (k === 'Escape') { e.preventDefault(); return coach.sel ? (coach.sel = null, coachDraw()) : off(); }
+  if (k === ' ') coachFreeze(); else if (k === 't' && !coach.frozen) coachTeach(); else if (/^[0-4]$/.test(k)) coachMark(+k); else if (k === 'ArrowRight' && !coach.frozen) coachNext(); else if (k === 'ArrowLeft' && !coach.frozen) coachBack(); else if (k === 'Backspace') coachDo('undo'); else return;
+  e.preventDefault();
+}
+// Practice form: a made-up job application. Type any answer you like. Mouse mode steers and clicks; clicking a field or pinching
+// both middles types into it. Nothing here is saved as practice: only you know what you meant to type.
+const FORM_LABELS = ['Full name', 'School', 'Current role', 'How did you hear about this role', 'Why do you want to work here', 'Anything else'];
+let form = null;
+function formStart() {
+  const kept = JSON.parse(sessionStorage.form || 'null');  // answers survive a refresh, until the tab closes
+  form = {fields: FORM_LABELS.map((label, i) => ({label, text: kept?.text[i] ?? ''})), at: kept?.at ?? 0, typing: false, landing: false, note: ''};
+  formDraw();
+}
+async function formMode(typing, why = '') {
+  if (!form) return;
+  const mine = form, was = form.typing, f = form.fields[form.at];
+  form.typing = typing; form.landing = typing;
+  if (typing) form.seen = performance.now();  // the 1 s hands-off escape counts from here
+  formDraw();
+  const r = await post('/mouse-pause', {on: typing ? 1 : 0, why}).catch(() => null);
+  if (!typing && was && r?.read) {
+    f.text = (f.text + ' ' + r.read).trim();
+    if (form === mine && form.fields[form.at] === f && form.at < form.fields.length - 1) form.at++;  // the next pinch types into the next field
+  }
+  if (form === mine) formDraw();
+}
+async function formPick(i) {
+  if (!form?.fields[i] || (form.typing && form.at === i)) return;
+  if (form.typing) await formMode(false, 'other field');
+  if (!form) return;
+  form.at = i; form.note = '';
+  await formMode(true);
+}
+function formStep(r) {
+  if (!form) return;
+  if (r.did) { if (form.did != null && r.did[0] !== form.did && r.did[1] === 'enter' && !form.typing) formPick(form.at); form.did = r.did[0]; }  // Enter pinch: type
+  if (r.switch) {  // both middle fingers pinched: the other mode. The mode it was made in must match, or a late answer would undo it
+    const fresh = form.sw != null && r.switch[0] !== form.sw; form.sw = r.switch[0];
+    if (fresh && r.switch[1] === 'typing' && form.typing) { form.note = 'Pinch: back to mouse'; formMode(false, 'pinch'); return; }
+    if (fresh && r.switch[1] === 'mouse' && !form.typing) { formPick(form.at); return; }
+  }
+  if (!form.typing && r.allowed === false) { $('status').textContent = 'macOS is blocking the mouse. Start the app from your own terminal, or allow that terminal in System Settings > Privacy & Security > Accessibility'; return; }
+  if (!form.typing) { $('status').textContent = `MOUSE: click a field or pinch both middles to type   ·   ${form.note}`; return; }
+  if (r.hands) form.seen = performance.now();
+  else if (performance.now() - form.seen > 1000) { form.note = 'Hands off: back to mouse'; formMode(false, 'hands off'); return; }
+  if ((('landing' in r) || 'text' in r) && form.landing !== !!r.landing) { form.landing = !!r.landing; formDraw(); }
+  const live = $('fl' + form.at), now = [form.fields[form.at].text, (r.text || '') + (r.maybe || '')].filter(Boolean).join(' ');
+  if (live) live.textContent = now;
+  $('status').textContent = !r.hands ? 'Cannot see both hands' : form.landing ? 'Let go and rest your fingers for a moment' : 'Typing. Pinch both middles when done (hands off 1 s or Esc also work)';
+}
+function formDraw() {
+  sessionStorage.form = JSON.stringify({text: form.fields.map(f => f.text), at: form.at});
+  const label = form.fields[form.at].label, p = $('prompt');
+  p.textContent = !form.typing ? `MOUSE · next: ${label}` : form.landing ? `WAIT · hands still · ${label}` : `GO · type: ${label}`;
+  p.style.color = !form.typing ? '' : form.landing ? '#c43d00' : '#0a7d33';
+  const esc = t => t.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  $('form').innerHTML = '<div style="border:2px solid #d5d7da;border-radius:10px;padding:16px 22px"><h2 style="margin-top:0">Job application (practice)</h2>' + form.fields.map((f, i) => {
+    const edge = form.typing && i === form.at ? (form.landing ? '#c43d00' : '#0a7d33') : '#d5d7da';
+    return `<div data-f="${i}" style="cursor:text;margin:12px 0;padding:8px"><b>${esc(f.label)}</b>${f.text ? ` <button data-clear="${i}" style="font-size:16px;padding:4px 14px;margin-left:12px">clear</button>` : ''}<div id="fl${i}" style="min-height:3em;font-size:20px;padding:6px 10px;border:2px solid ${edge};border-radius:6px">${esc(f.text)}</div></div>`;
+  }).join('') + '</div>';
+}
+document.addEventListener('mousedown', e => post('/dlog', {m: `mousedown on ${e.target.tagName}#${e.target.id} data-f=${e.target.closest('[data-f]')?.dataset.f} mode=${mode} typing=${form?.typing}`}).catch(() => {}), true);  // temporary
+$('form').addEventListener('mousedown', e => {
+  const wipe = e.target.closest('[data-clear]');
+  if (wipe && form) { if (!form.typing) { form.at = +wipe.dataset.clear; form.fields[form.at].text = ''; formDraw(); } return; }
+  const el = e.target.closest('[data-f]'); if (el) formPick(+el.dataset.f);
+});  // mousedown: a pinch click jitters, so 'click' may never fire
+let takes = 0;
+// Every page has its own address (#form, #move ...): a refresh, a bookmark and the browser's back button all land on it.
+const ROUTES = [['live', 'live'], ['practice', 'practice'], ['taps', 'practice', true], ['web', 'web'], ['mouse', 'mouse'], ['game', 'game'], ['binds', 'binds'], ['aim', 'aim'], ['calibrate', 'calib'],
+  ['form', 'form'], ['coach', 'coach'], ['move', 'flow'], ['record', 'record'], ['fingers', 'record', false, true], ['leaders', 'record', false, false, true]].map(([name, m, d = false, w = false, l = false]) => [name, m, d, w, l]);
+let here = '';
+function route(name) {
+  here = name; document.title = name ? `${name} · couch typing` : 'couch typing live';
+  if (location.hash.slice(1) !== name) history.pushState(null, '', name ? '#' + name : location.pathname + location.search);
+}
+function openRoute() {
+  const name = location.hash.slice(1), to = ROUTES.find(x => x[0] === name);
+  if (name === here) return;
+  if (to) go(...to.slice(1)); else if (!name && mode !== 'off') off();  // any other # is a link inside the page
+}
+addEventListener('hashchange', openRoute);
+async function go(m, d = false, weak = false, leaders = false) {
+  fix = weak; lead = leaders; if (flow) flowSave(false);
+  try { await camera(); } catch (e) { $('status').textContent = 'Could not start: ' + e.message; return; }
+  mode = m; drill = d; cmds = []; route(ROUTES.find(x => x[1] === m && x[2] === d && x[3] === weak && x[4] === leaders)?.[0] ?? ''); $('bWeb').classList.toggle('on', m === 'web'); $('bDrill').classList.toggle('on', d); $('bLive').classList.toggle('on', m === 'live'); $('bPractice').classList.toggle('on', m === 'practice' && !d);
+  said = ''; again = false;
+  await post('/mouse', {on: ['mouse', 'record', 'binds', 'aim', 'calib', 'form', 'flow'].includes(m) ? 1 : 0, pretend: ['record', 'calib'].includes(m) ? 1 : 0}).catch(() => {});
+  $('bBinds').classList.toggle('on', m === 'binds');
+  if (m !== 'form') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); }  // left on screen, a click on a field paused the mouse
+  $('flow').hidden = m !== 'flow'; $('bFlow').classList.toggle('on', m === 'flow'); flow = null;
+  $('coach').hidden = m !== 'coach'; document.body.classList.toggle('coach', m === 'coach'); $('bCoach').classList.toggle('on', m === 'coach'); coach = null;
+  if (m === 'coach') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); return coachStart().catch(e => { $('status').textContent = 'Could not start the coach: ' + e.message; }); }
+  $('calib').hidden = m !== 'calib'; $('bCalib').classList.toggle('on', m === 'calib');
+  if (m === 'flow') { document.body.classList.remove('game', 'rec'); for (const id of ['field', 'sandbox', 'aim', 'pose']) $(id).hidden = true; for (const id of ['sure', 'maybe', 'guess', 'prompt']) $(id).textContent = ''; for (const b of ['bMouse', 'bGest', 'bGame', 'bBinds', 'bAim']) $(b).classList.remove('on'); flowStart(); return; }
+  if (m === 'calib') { document.body.classList.remove('game', 'rec'); $('field').hidden = true; $('sandbox').hidden = true; $('aim').hidden = true; for (const id of ['sure', 'maybe', 'guess', 'prompt']) $(id).textContent = ''; for (const b of ['bMouse', 'bGest', 'bGame', 'bBinds', 'bAim']) $(b).classList.remove('on'); calibStart(); return; }
+  $('sandbox').hidden = m !== 'binds'; $('aim').hidden = m !== 'aim'; $('bAim').classList.toggle('on', m === 'aim');
+  if (m === 'aim') { document.body.classList.remove('game', 'rec'); $('field').hidden = true; for (const id of ['sure', 'maybe', 'guess', 'prompt']) $(id).textContent = ''; for (const b of ['bMouse', 'bGest', 'bGame', 'bBinds']) $(b).classList.remove('on'); aimStart(); return; }
+  if (m === 'binds') { document.body.classList.remove('game', 'rec'); $('field').hidden = true; $('bMouse').classList.remove('on'); $('bGest').classList.remove('on'); $('bGame').classList.remove('on'); for (const id of ['sure', 'maybe', 'guess']) $(id).textContent = ''; $('pose').hidden = false; drillStart(); return; }
+  $('prompt').style.color = ''; $('bGest').classList.toggle('on', m === 'record'); takes++; $('pose').hidden = true; document.body.classList.toggle('rec', m === 'record');
+  document.body.classList.toggle('game', m === 'game'); $('field').hidden = m !== 'game'; $('bGame').classList.toggle('on', m === 'game');
+  if (m === 'game') { hitDone = 0; for (const id of ['sure', 'maybe', 'guess', 'prompt']) $(id).textContent = ''; $('status').textContent = 'Starting the game...';
+    return post('/game').catch(e => { $('status').textContent = /404/.test(e.message) ? 'The app is older than this page. In the terminal: Ctrl+C, then sh live/run.sh, then reload' : 'Could not start the game: ' + e.message; }); }
+  $('bMouse').classList.toggle('on', m === 'mouse');
+  if (m === 'mouse' || m === 'record') { for (const id of ['sure', 'maybe', 'guess']) $(id).textContent = ''; if (m === 'record') record(takes).catch(e => { $('status').textContent = 'Recording stopped: ' + e.message; }); return; }
+  if (m === 'web') { $('prompt').textContent = ''; tell({hello: 1}); return post('/nav', {mode: 'move'}); }
+  await post('/nav', {mode: 'off'}).catch(() => {});  // an engine started before web mode existed has no /nav
+  $('form').hidden = m !== 'form'; $('bForm').classList.toggle('on', m === 'form');
+  if (m === 'form') { await post('/stop-practice'); return formStart(); }
+  if (m === 'practice') return next();
+  $('prompt').textContent = ''; await post('/stop-practice');
+}
+async function next() {
+  if (drill) { prompt = taps(); $('prompt').textContent = [...prompt].map(c => c === ' ' ? 'space' : c).join('   '); return post('/practice', {text: prompt}); }
+  if (!sentences.length) sentences = (await (await fetch('/sentences')).json()).sentences.sort(() => Math.random() - .5);
+  // Next sentence: the one with the most letter pairs not practised yet, for its length.
+  const pairs = t => new Set([...t].slice(1).map((c, i) => t[i] + c)), gain = t => [...pairs(t)].filter(p => !seen.has(p)).length / t.length;
+  sentences.sort((a, b) => gain(a) - gain(b));
+  prompt = sentences.pop(); for (const p of pairs(prompt)) seen.add(p); $('prompt').textContent = prompt;
+  await post('/practice', {text: prompt});
+}
+function off() {
+  if (flow) flowSave(false);
+  if (['mouse', 'record', 'game', 'binds', 'aim', 'calib', 'form', 'coach', 'flow'].includes(mode)) post('/mouse', {on: 0});
+  $('flow').hidden = true; flow = null;
+  $('field').hidden = true; $('sandbox').hidden = true; $('aim').hidden = true; $('calib').hidden = true; cal = null; $('form').hidden = true; form = null; $('coach').hidden = true; document.body.classList.remove('coach'); coach = null; if (aim?.film) aimSave(false); aim = null; document.body.classList.remove('game');
+  route(''); run++; mode = 'off'; stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null; $('pose').hidden = true; document.body.classList.remove('rec'); g.clearRect(0, 0, 640, 360);
+  for (const b of ['bLive', 'bPractice', 'bWeb', 'bDrill', 'bMouse', 'bGest', 'bGame', 'bBinds', 'bAim', 'bCalib', 'bForm', 'bCoach', 'bFlow']) $(b).className = ''; $('status').textContent = 'Camera off';
+}
+async function learn() { await post('/learn'); go('live'); }
+$('bLive').onclick = () => go('live'); $('bPractice').onclick = () => go('practice');
+$('bGest').onclick = () => go('record'); $('bGame').onclick = () => go('game'); $('bBinds').onclick = () => go('binds'); $('bAim').onclick = () => go('aim'); $('bCalib').onclick = () => go('calib'); $('bForm').onclick = () => go('form'); $('bTable').onclick = () => { $('table').hidden = !$('table').hidden; $('bTable').classList.toggle('on', !$('table').hidden); if (!$('table').hidden) loadTable(); }; $('bMouse').onclick = () => go('mouse'); $('bWeb').onclick = () => go('web'); $('bDrill').onclick = () => go('practice', true);
+$('bCoach').onclick = () => go('coach'); $('bFlow').onclick = () => go('flow');
+$('bLead').onclick = () => go('record', false, false, true);
+$('bLearn').onclick = learn; $('bClear').onclick = () => post('/clear');
+document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => b.blur()));
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.repeat || mode === 'binds') return;
+  if (mode === 'coach' && coach) return coachKey(e);
+  const steer = ['mouse', 'aim', 'form', 'flow'].includes(mode);  // here the pinches send real keys
+  if (steer && (e.key === 'Enter' || e.key === 'Backspace')) return;  // an Enter pinch started learning, a backspace pinch deleted the last practice sentence
+  if (steer && e.key === 'Escape') {  // wait for the app's word on whether a pinch made this Escape: it turned the camera off
+    e.preventDefault(); const was = mode;
+    setTimeout(() => { if (mode === was && performance.now() - keyed.at > 700) form?.typing ? formMode(false) : off(); }, 250); return;
+  }
+  if (mode === 'form') return;  // the pinches send real keys (Enter = insert): never let them leave the form or start learning  // editing answers: letters are letters  // in the drill the pinches send real keys: let them do their real job here
+  const act = {l: () => go('live'), p: () => go('practice'), w: () => go('web'), m: () => go('mouse'), r: () => go('record'), f: () => go('record', false, true), t: () => go('game'), b: () => go('binds'), a: () => go('aim'), k: () => go('calib'), v: () => go('flow'), j: () => go('form'), e: () => go('record', false, false, true), o: () => go('coach'), '?': () => $('bTable').onclick(), x: () => { if (mode === 'flow') post('/steer-clear').then(() => { flow.says = 'Pointer correction cleared'; }); if (mode === 'calib') post('/calib-clear').then(() => { $('prompt').textContent = 'Calibration cleared: back to the fixed up-down boost'; }); }, d: () => go('practice', true), Enter: learn, c: () => post('/clear'), ' ': () => { if (mode === 'record') paused = !paused; else if (mode === 'game') post('/skip-target'); else post('/finish'); },
+    Backspace: async () => { if (mode !== 'record') return post('/undo'); if ((await post('/gesture-undo')).dropped) dropped = true; }, Escape: () => form?.typing ? formMode(false) : off(), g: () => { $('guess').hidden = !$('guess').hidden; }}[e.key];
+  if (act) { e.preventDefault(); act(); }
+});
+openRoute();  // after a refresh: back to the page that was open
+</script></body></html>

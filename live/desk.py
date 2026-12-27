@@ -1,25 +1,35 @@
 """The couch types into other Mac apps. Mouse mode as usual; both middle fingers on their thumbs start typing into the field
 that has the focus, the same pinch (or hands away for a second) ends it. The typing itself is done by race/mac, a small Rust
 program that knows which field it is in, refuses password fields and terminals, and never presses Enter.
+
+A strip at the bottom of the screen shows what is going on; the same goes to live/desk.log (make watch). That file holds what was
+typed, so it is started anew each time and stays on this Mac.
 """
 import json
 import queue
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 HELPER = Path(__file__).resolve().parent.parent / "race" / "target" / "release" / "couchtype-mac"
 AWAY_MS = 1000  # hands out of sight this long: back to the mouse
+LOG = Path(__file__).with_name("desk.log")
+LOOK_S = 0.5  # how often to ask what has the focus while steering; asking also wakes up Chrome, which needs 2 s
 SOUNDS = {"typing": "Tink", "mouse": "Pop", "no": "Basso"}  # the player looks at another app, not at our page
 
 
 class Desk:
-    def __init__(self, pause, args=(), sound=True):
+    def __init__(self, pause, args=(), sound=True, strip=True):
         """pause(typing, pinched, why) -> text: Engine.pause_mouse."""
         self.pause, self.sound = pause, sound
         self.typing, self.note, self.field = False, "", ""
         self.want, self.asked, self.seen = None, None, None  # newest text not yet typed / last text handed over / camera time of the last hands
         self.jobs, self.closed = queue.Queue(), False
+        self.target, self.last, self.shown, self.shown_at = "", "", None, 0.0  # what has the focus, for the strip / last event / what the strip says
+        self.log = open(LOG, "w", buffering=1)
+        self.strip = subprocess.Popen([str(HELPER), "--overlay"], stdin=subprocess.PIPE, text=True) if strip else None
+        self.event("whole Mac mode on")
         self.helper = subprocess.Popen([str(HELPER), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -43,6 +53,44 @@ class Desk:
         self.closed = True
         self.jobs.put(("close", None))
 
+    def event(self, what):
+        self.last = what
+        print(time.strftime("%H:%M:%S"), what, file=self.log)
+
+    def tell(self, hands, seeing=(None, None), heard="", landing=False, lifted=False):
+        """The strip, from the frame loop: at most 15 times a second, and only what changed."""
+        if not self.strip or self.closed or time.time() - self.shown_at < 1 / 15:
+            return
+        if not hands:
+            state, title = "away", "CANNOT SEE BOTH HANDS"
+        elif not self.typing:
+            state, title = ("mouse", f"MOUSE    both middles types into {self.target}") if self.target else ("no", f"MOUSE    {self.why or 'click a text field to type'}")
+        elif landing:
+            state, title = "wait", f"REST YOUR FINGERS    then type into {self.field}"
+        else:
+            state, title = ("wait", "HANDS LIFTED    not reading") if lifted else ("typing", f"TYPING into {self.field}")
+        say = dict(state=state, title=title, heard=heard or ("..." if state == "typing" else ""), log="last: " + (self.last if not self.note else f"{self.last}  ({self.note})"),
+                   hands=f"left hand: {seeing[0]}    right hand: {seeing[1]}" if hands and seeing[0] else "")
+        if say == self.shown:
+            return
+        self.shown, self.shown_at = say, time.time()
+        try:
+            self.strip.stdin.write(json.dumps(say) + "\n")
+            self.strip.stdin.flush()
+        except OSError:
+            self.strip = None
+
+    why = ""  # nothing to type into: the reason
+
+    def _look(self):
+        said = self._ask("look")
+        name = " / ".join(filter(None, (said.get("app"), said.get("label", "")[:40])))
+        why = "" if said["ok"] else said["why"]
+        if (name, why) != (self.target, self.why):
+            print(time.strftime("%H:%M:%S"), "focus:", name or why, file=self.log)
+        self.target, self.why = name, why
+        return said["ok"]
+
     def view(self):
         return dict(typing=self.typing, field=self.field, note=self.note)
 
@@ -60,19 +108,34 @@ class Desk:
 
     def _work(self):
         while True:
-            what, why = self.jobs.get()
+            try:
+                what, why = self.jobs.get(timeout=LOOK_S)
+            except queue.Empty:
+                what, why = "look", None
             if what == "close" or self.closed:
                 break
             try:
-                self._flip(why) if what == "flip" else self._show()
+                if what == "flip":
+                    self._flip(why)
+                elif what == "text":
+                    self._show()
+                elif not self.typing:
+                    self._look()
             except (OSError, ValueError) as e:
                 self.note = str(e)
+                self.event(f"helper trouble: {e}")
                 if self.typing:
                     self.typing = False
                     self.pause(False, False, "helper stopped")
                 self._play("no")
-        self.helper.stdin.close()
-        self.helper.wait()
+        for p in (self.helper, self.strip):
+            if p:
+                try:
+                    p.stdin.close()
+                except OSError:
+                    pass
+                p.wait()
+        self.log.close()
 
     def _show(self):
         text, self.want = self.want, None
@@ -89,11 +152,12 @@ class Desk:
             return self._stop(why)
         if why != "pinch":
             return
-        said = self._ask("look")
-        if not said["ok"]:
-            self.note = f"Not typing here: {said['why']}"
+        if not self._look():
+            self.note = ""
+            self.event(f"both middles: not typing, {self.why}")
             return self._play("no")
-        self.field, self.note, self.asked, self.want, self.seen = " ".join(filter(None, (said["app"], said["label"]))), "", None, None, None
+        self.field, self.note, self.asked, self.want, self.seen = self.target, "", None, None, None
+        self.event("both middles: typing on")
         self.pause(True, False, "pinch")
         self.typing = True
         self._play("typing")
@@ -105,6 +169,7 @@ class Desk:
             said = self._ask("show " + read)
             self.note = "" if said["ok"] else said["why"]
         self._ask("done")
+        self.event(f"typing off ({why}), read: {read or 'nothing'}")
         self._play("mouse")
 
 

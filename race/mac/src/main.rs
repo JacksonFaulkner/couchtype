@@ -6,10 +6,12 @@
 //!   drop          take back what the current line typed
 //!
 //! --only NAME     type into this app and no other (for tests)
+//! --overlay       show the status strip instead (overlay.rs)
 //!
 //! It never presses Enter, never types into password fields or terminals, and deletes only its own letters: before each
 //! delete it reads the text at the caret, and if that is not what it typed, nothing is deleted.
 mod ax;
+mod overlay;
 mod plan;
 
 use ax::Field;
@@ -35,12 +37,12 @@ impl Typist {
         if !ax::trusted() {
             return Err("no Accessibility permission".into());
         }
-        let f = Field::focused().ok_or("no field has the focus")?;
+        let f = Field::focused().map_err(|app| format!("{app} names no focused field"))?;
         if self.only.as_ref().is_some_and(|o| !o.eq_ignore_ascii_case(&f.app)) {
             return Err(format!("only allowed in {}", self.only.as_deref().unwrap_or_default()));
         }
         match plan::refuse(&f.app, &f.role, &f.subrole, ax::secure_input()) {
-            Some(why) => Err(why.into()),
+            Some(why) => Err(format!("{}: {why}", f.app)),
             None => Ok(f),
         }
     }
@@ -117,7 +119,10 @@ fn quote(s: &str) -> String {
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "--overlay") {
+        return overlay::run();
+    }
     let only = args.next().filter(|a| a == "--only").and_then(|_| args.next());
     let mut typist = Typist { only, line: None, lost: false };
     for line in io::stdin().lock().lines() {

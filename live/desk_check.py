@@ -16,7 +16,7 @@ import app
 import desk
 import gestures
 
-files = [Path(f) for f in sys.argv[1:]]
+files = [Path(f) for f in sys.argv[1:] if f != "--strip"]
 stints = "switch" in files[0].parts
 if subprocess.run(["pgrep", "-x", "TextEdit"], capture_output=True).returncode == 0:
     sys.exit("TextEdit is open: close it first")
@@ -34,7 +34,7 @@ E.tracker.step = lambda img, t: None if not np.isfinite(now["xy"]).all() else (n
 E.tracker.reset = lambda: None
 E.save_stint = lambda *a, **k: None  # a replay is not a new recording
 E.use_mouse(True, pretend=True)
-E.desk = desk.Desk(E.pause_mouse, args=("--only", "TextEdit"), sound=False)
+E.desk = desk.Desk(E.pause_mouse, args=("--only", "TextEdit"), sound=False, strip="--strip" in sys.argv)
 
 doc = Path(tempfile.mkdtemp()) / "couchtype-replay.txt"
 doc.write_text("")

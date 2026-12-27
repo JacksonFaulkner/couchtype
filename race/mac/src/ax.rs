@@ -1,6 +1,8 @@
 //! The few macOS calls needed: which field has the focus, what stands before its caret, and key presses.
 use std::ffi::{c_char, c_void, CString};
 use std::ptr::null;
+use std::sync::Mutex;
+use std::time::Instant;
 
 type Ref = *const c_void;
 #[repr(C)]
@@ -12,6 +14,7 @@ struct Range {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
+    static kCFBooleanTrue: Ref;
     fn CFRelease(x: Ref);
     fn CFRetain(x: Ref) -> Ref;
     fn CFEqual(a: Ref, b: Ref) -> u8;
@@ -29,6 +32,7 @@ extern "C" {
     fn GetProcessPID(psn: *const [u32; 2], pid: *mut i32) -> i32;
     fn AXUIElementCopyAttributeValue(e: Ref, name: Ref, out: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeValue(e: Ref, name: Ref, parameter: Ref, out: *mut Ref) -> i32;
+    fn AXUIElementSetAttributeValue(e: Ref, name: Ref, value: Ref) -> i32;
     fn AXUIElementSetMessagingTimeout(e: Ref, seconds: f32) -> i32;
     fn AXValueGetTypeID() -> usize;
     fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
@@ -115,12 +119,29 @@ pub struct Field {
 }
 
 impl Field {
-    pub fn focused() -> Option<Field> {
+    /// Err: the name of the app in front, if it does not say.
+    pub fn focused() -> Result<Field, String> {
+        let pid = front().ok_or("")?;
+        Self::of(pid).ok_or_else(|| program(pid))
+    }
+
+    fn of(pid: i32) -> Option<Field> {
         // The system-wide "what has the focus" query answers "cannot complete" on macOS 27, so ask the app in front.
-        let pid = front()?;
         let app = own(unsafe { AXUIElementCreateApplication(pid) })?;
         unsafe { AXUIElementSetMessagingTimeout(app.0, 0.5) };
-        let element = get(&app, "AXFocusedUIElement")?;
+        let Some(element) = get(&app, "AXFocusedUIElement") else {
+            // Chrome and Electron apps say nothing until someone asks for accessibility; it takes Chrome about 2 s, so the answer
+            // comes with a later call. Asking again restarts its 2 s, so once per app and then not for a while.
+            static ASKED: Mutex<Option<(i32, Instant)>> = Mutex::new(None);
+            let mut asked = ASKED.lock().unwrap();
+            if !asked.is_some_and(|(p, at)| p == pid && at.elapsed().as_secs() < 10) {
+                *asked = Some((pid, Instant::now()));
+                for on in ["AXEnhancedUserInterface", "AXManualAccessibility"] {
+                    unsafe { AXUIElementSetAttributeValue(app.0, name(on).0, kCFBooleanTrue) };
+                }
+            }
+            return None;
+        };
         let say = |what| get(&element, what).and_then(|v| text(&v)).unwrap_or_default();
         let title = get(&element, "AXTitleUIElement").and_then(|e| get(&e, "AXValue").or_else(|| get(&e, "AXTitle"))).and_then(|v| text(&v)).unwrap_or_default();
         let label = [title, say("AXTitle"), say("AXDescription"), say("AXPlaceholderValue")].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_default();

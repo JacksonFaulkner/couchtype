@@ -1,5 +1,6 @@
 # make restart   stop the app if it runs, start it in the background, wait until it answers
 # make race      build the timed test (Rust, http://localhost:8766/race); make race-check compares it with the Python
+# make watch     what "whole Mac" mode is doing, as it happens
 # make mac       build the helper that types into other apps; make mac-check tests it in TextEdit (takes the focus for 20 s)
 # make train     train the letter net on the phone clips, all on this Mac (race/train/phone.py; ARGS=--exam, --quick)
 # make phone     record typing clips from a phone, over ngrok, until ctrl+C
@@ -9,7 +10,7 @@ LOG = live/app.log
 # Only our own app: whatever else might hold the port is left alone
 PID = $$(lsof -nP -tiTCP:$(PORT) -sTCP:LISTEN | while read p; do ps -o command= -p $$p | grep -q 'live/app\.py' && echo $$p; done)
 
-.PHONY: mac mac-check phone train restart stop run log status race race-check
+.PHONY: watch mac mac-check phone train restart stop run log status race race-check
 
 # Homebrew's rustc has no WebAssembly target, the rustup one does
 RUST = PATH="$$(dirname "$$(rustup which rustc)"):$$PATH"
@@ -39,6 +40,9 @@ stop:
 
 run: stop
 	@sh live/run.sh
+
+watch:
+	@tail -F live/desk.log
 
 log:
 	@tail -f $(LOG)

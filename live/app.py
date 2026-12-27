@@ -282,6 +282,8 @@ class Engine:
                     self.last_did = self.mouse.did()[0]
                     dlog("did", self.mouse.did()[1], "left", self.mouse.left.sure.round(2).tolist(), "right", self.mouse.right.sure.round(2).tolist())
                 switch = self.toggled(xy, conf, t)
+                if self.desk:
+                    self.desk.tell(xy is not None, self.mouse.holding())
                 return dict(desk=self.desk and self.desk.view(), hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), mouse=state, holding=self.mouse.holding(),
                             allowed=self.mouse.out.allowed(), pad=self.pad_box(xy, w, h), did=self.mouse.did(), switch=switch, stroke=self.mouse.stroke, ms=dict(track=1e3 * (time.perf_counter() - t0)))
             hands = self.tracker.step(img, t)
@@ -290,6 +292,8 @@ class Engine:
             if self.desk:
                 self.desk.hands(hands is not None, t)
             if hands is None:
+                if self.desk:
+                    self.desk.tell(False)
                 return dict(desk=self.desk and self.desk.view(), hands=None, switch=switch, ms=dict(track=1e3 * (t1 - t0)))
             xy, conf = hands
             if self.aim is not None:  # a sticky board round also types: keep these frames too (no pointer while typing)
@@ -299,6 +303,8 @@ class Engine:
                     self.landing = None  # reading starts on the next frame, centred on where the hands rest now
                     self.settle = lift.Settle()
                 h, w = img.shape[:2]
+                if self.desk:
+                    self.desk.tell(True, self.seeing(), landing=self.landing is not None)
                 return dict(hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), landing=self.landing is not None, switch=switch, typing=True, desk=self.desk and self.desk.view(), ms=dict(track=1e3 * (t1 - t0)))
             event, cmds = None, []
             self.dn = getattr(self, "dn", 0) + 1
@@ -379,6 +385,7 @@ class Engine:
             h, w = img.shape[:2]
             if self.desk and self.mouse_paused:
                 self.desk.text("".join(d + " " for d in self.done) + self.text)
+                self.desk.tell(True, self.seeing(), "".join(d + " " for d in self.done) + self.text + self.maybe, lifted=bool(lifted))
             return dict(desk=self.desk and self.desk.view(), hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), conf=float(np.median(conf)),
                         ready=self.ready, text="".join(d + " " for d in self.done) + self.text, maybe=self.maybe, guess="" if self.nav and self.nav.mode != "type" else self.guess(), event=event,
                         cmds=cmds, switch=switch, lifted=lifted, erased=self.erased, nav=self.nav.mode if self.nav else None,
@@ -658,6 +665,10 @@ class Engine:
             elif k["still"] is None:
                 k["still"] = t
         return k["still"] is not None and t - k["still"] >= LAND_STILL_MS or t - k["began"] > LAND_GIVE_UP_MS
+
+    def seeing(self):
+        """What each hand's pinch reads as while typing, in words"""
+        return [("open", *mouse.FINGERS)[int(np.argmax(s))] for s in self.switch.sure]
 
     def toggled(self, xy, conf, t):
         """Watch for the form's switch pinch. -> [switches so far, the mode the last one was made in]"""

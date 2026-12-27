@@ -13,11 +13,15 @@ data_phone/
 *.log
 live/calib*.json
 live/steer.json
+live/WEIGHTS.txt
 
 # Trained models and word lists: large, and rebuilt from the data
 *.pt
 *.pkl
 *.npy
+
+# Weights packed for a release (make weights-export)
+/dist/
 
 # Trial runs, about 1 GB
 experiments/

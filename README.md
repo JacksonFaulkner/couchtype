@@ -18,7 +18,42 @@ My best 15-second round is 99 wpm. A typical one is slower: over my first 45, th
 2. **Letter net.** A small convolutional net reads how the points move and gives the odds of each letter and of a space, 15 times a second. It is trained with CTC on my own recordings: hands on a cushion, typing known sentences.
 3. **Decoder.** A beam search turns the odds into words from a list of 200 common ones. Letters that fit no word stay as they are and count as a miss, so sloppy typing does not pass.
 
-The timed test runs in Rust, compiled to WebAssembly: net, decoder, scoring, page and the drawn bird's-eye hands. The hand tracker is still a local Python process that the page sends its camera frames to. Training is in Python too.
+```mermaid
+flowchart LR
+    cam["Webcam<br/>in Chrome"] -- "frames, local<br/>WebSocket" --> track
+
+    subgraph py["Local Python process"]
+        track["Hand tracker<br/>21 points per hand"]
+        live["Letter net,<br/>20,000 words,<br/>second reading"]
+        pinch["Pinch reader"]
+        track --> live
+        track --> pinch
+    end
+
+    subgraph wasm["Timed test: Rust in the page (WebAssembly)"]
+        feat["Features<br/>30 a second"] --> net["Letter net<br/>15 a second"] --> beam["Beam search<br/>200 words"] --> score["Score and<br/>drawn hands"]
+    end
+
+    track -- "hand points" --> feat
+    live --> text["Free typing,<br/>other Mac apps"]
+    pinch --> mouse["Air mouse"]
+```
+
+Both letter nets use the same weights, trained with CTC in Python on my recordings.
+
+The timed test runs in Rust, compiled to WebAssembly: net, decoder, scoring, page and the drawn bird's-eye hands. The hand tracker is a local Python process that the page sends its camera frames to. Free typing and the air mouse run in that process as well.
+
+## Technical highlights
+
+- **A streaming net that loses nothing by streaming.** The letter net has 711,000 weights and looks only two camera frames (67 ms) ahead. It takes one frame at a time, and its answers equal those of a pass over the whole clip.
+- **Inference in Rust without an ML library.** Features, convolutions and beam search are written by hand in `race/core`; its only dependency is `libm`. On 36 held-out practice clips it reads the same text as the Python version every time, with letter odds within 0.000001. `make race-check` repeats that comparison on your own practice clips.
+- **Real time on a laptop.** The tracker takes about 10 ms a frame on an M4 Pro, using a half-precision copy of the model on the Neural Engine.
+- **A decoder that does not flatter.** With the first settings, 137 of 155 words outside the list were read as a word on it, so sloppy typing scored well. Making stray letters cheaper brought that to 49, and cost 2 of 118 correctly read words.
+- **A second reading of finished lines.** Two bidirectional nets reread each line of free typing once its end is known. On 12 sentences no net had seen, wrong letters fell from 131 to 93 of 436.
+- **A smaller tracker for phones, not in the app yet.** Taught by a slow 10-view version of the tracker and 12 times lighter than the one in use, it cut wrong letters from 47% to 27% on 9 low-angle phone clips it had never seen.
+- **Careful typing into other apps.** The Mac helper deletes only letters it typed itself: it reads the text at the caret first, and leaves it alone if anything differs.
+
+These are small tests on one person's hands. [FINDINGS.md](FINDINGS.md) has the details, including what failed.
 
 ## What does not work yet
 
@@ -36,22 +71,26 @@ The one exception is `make phone`, a tool for recording training clips: it sends
 
 You need a Mac, Chrome, [uv](https://docs.astral.sh/uv/), [rustup](https://rustup.rs) with the `wasm32-unknown-unknown` target, and [trunk](https://trunkrs.dev).
 
-The trained weights are **not in this repo**, because the files also contain the recordings they were trained on. Without `live/model.pt` the app does not start.
-
 ```sh
+make weights   # download the trained weights (22 MB)
 make race      # build the timed test
 make hands     # build the drawn hands for the sticky board
-make restart   # start the app
+make run       # start the app; ctrl+C stops it
 ```
 
-Then open http://localhost:8766/race. Sit so the camera sees both hands, rest them for a second, and type.
+The first start takes a few minutes: it downloads the Python packages and the hand tracker (63 MB). When it says `Open http://localhost:8766`, open http://localhost:8766/race. Sit so the camera sees both hands, rest them for a second, and type.
+
+**Expect it to read your hands badly.** The weights know only mine; see [What does not work yet](#what-does-not-work-yet). To adapt them, type about 20 sentences under "practice" on http://localhost:8766 and press Enter to learn from them. That lasts until the app restarts.
+
+The weights are a [release](https://github.com/JacksonFaulkner/couchtype/releases/tag/weights-v1), not part of the repo. They hold no recordings: `live/export_weights.py` copies only the numbers of the nets and checks the result. `make weights` compares the download with the checksum in this repo.
 
 | Command | What it does |
 |---|---|
 | `make race-check` | Tests, and compares the Rust reader with the Python one |
 | `make mac` | Builds the helper for "whole Mac" mode |
 | `make mac-check` | Tests that helper in TextEdit |
-| `make stop`, `make log` | Stops the app, shows its log |
+| `make restart`, `make stop`, `make log` | Starts the app in the background, stops it, shows its log |
+| `make weights-export` | Packs your own trained weights without the recordings |
 
 ## Beyond the typing test
 
@@ -68,5 +107,3 @@ http://localhost:8766 has the rest: free typing, and an air mouse in which touch
 | `race/train` | Training on phone clips |
 | `live` | Tracker, free typing, air mouse and training, in Python |
 | `phone`, `speed` | Phone clip recorder and tracker speed test |
-
-[FINDINGS.md](FINDINGS.md) lists what was measured, including what failed.

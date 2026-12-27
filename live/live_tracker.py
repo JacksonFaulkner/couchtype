@@ -4,8 +4,8 @@ Hand 0 is the typist's LEFT hand (image RIGHT), as in modules/landmarks.py. Medi
 background thread; after that each crop comes from the previous joints, so step() never waits for a search.
 """
 import os
+import subprocess
 import threading
-import urllib.request
 import hashlib
 import io
 import warnings
@@ -35,7 +35,8 @@ def model_path(name):
     url, sha, member = MODELS[name]
     path = CACHE / f"{name}{'.onnx' if member else Path(url).suffix}"
     if not path.exists():
-        data = urllib.request.urlopen(url, timeout=120).read()
+        print(f"first start: downloading the hand tracker ({name})", flush=True)
+        data = subprocess.run(["curl", "-fsSL", "--max-time", "600", url], check=True, capture_output=True).stdout  # python.org's Python has no root certificates
         if hashlib.sha256(data).hexdigest() != sha:
             raise RuntimeError(f"unexpected contents for {url}")
         if member:

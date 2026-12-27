@@ -3,6 +3,7 @@
 # make hands     build the drawn hands next to the sticky board (Rust); then reload the page
 # make watch     what "whole Mac" mode is doing, as it happens
 # make mac       build the helper that types into other apps; make mac-check tests it in TextEdit (takes the focus for 20 s)
+# make weights  download the trained weights (GitHub release) into live/, never over existing ones; make weights-export packs yours without the recordings
 # make train     train the letter net on the phone clips, all on this Mac (race/train/phone.py; ARGS=--exam, --quick)
 # make phone     record typing clips from a phone, over ngrok, until ctrl+C
 # make stop / make run (in this terminal) / make log / make status
@@ -11,13 +12,24 @@ LOG = live/app.log
 # Only our own app: whatever else might hold the port is left alone
 PID = $$(lsof -nP -tiTCP:$(PORT) -sTCP:LISTEN | while read p; do ps -o command= -p $$p | grep -q 'live/app\.py' && echo $$p; done)
 
-.PHONY: watch hands mac mac-check phone train restart stop run log status race race-check
+.PHONY: weights weights-export watch hands mac mac-check phone train restart stop run log status race race-check
 
 # Homebrew's rustc has no WebAssembly target, the rustup one does
 RUST = PATH="$$(dirname "$$(rustup which rustc)"):$$PATH"
 
 race:
 	@cd race/web && $(RUST) trunk build --release
+
+WEIGHTS = https://github.com/JacksonFaulkner/couchtype/releases/download/weights-v1/couchtype-weights.tar.gz
+
+weights:
+	@if [ -e live/model.pt ]; then echo "live/model.pt is already there: left alone"; else \
+	mkdir -p dist && curl -fL --progress-bar -o dist/couchtype-weights.tar.gz "$(WEIGHTS)" && \
+	(cd dist && shasum -a 256 -c ../live/weights.sha256) && \
+	tar -xzkf dist/couchtype-weights.tar.gz -C live && echo "weights are in live/"; fi
+
+weights-export:
+	@uv run -q --no-project --python 3.12 --with 'torch>=2.6' --with numpy python live/export_weights.py
 
 hands:
 	@cd race && $(RUST) cargo build -q --release -p race-hands --target wasm32-unknown-unknown

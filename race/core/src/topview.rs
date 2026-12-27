@@ -30,6 +30,10 @@ const DRIFT: f64 = 9.0;
 const LOST_MS: f64 = 600.0; // hands that the camera loses for a moment stay in the drawing
 const REST_KEYS_S: (f64, f64) = (6.0, 0.6); // how fast the resting place may move: just after the hands appear / later
 const HOLD_MS: f64 = 110.0; // a read letter keeps its finger on the key, then lets go
+/// Pointing: the right hand goes down to the trackpad and slides there as far as the real one moves, times this (sideways, to and fro)
+const SLIDE: Point = [0.6, 0.9];
+const PAD_EDGE: f64 = 0.6; // the finger stays this far inside the trackpad
+const PAD_STILL: f64 = 0.06; // smaller movement is trembling
 const PRESS_MS: f64 = 330.0;
 const GLOW_MS: f64 = 350.0;
 
@@ -58,12 +62,20 @@ pub struct Hand {
 pub struct Pose {
     pub hands: [Hand; 2],
     pub glow: Vec<(char, f64)>, // keys just read, 1 fading to 0
+    pub touch: Vec<Point>, // fingertips on the trackpad
 }
 
 impl Hand {
     fn mirror(self) -> Self {
         let flip = |p: Point| [MIRROR - p[0], p[1]];
         Hand { wrist: flip(self.wrist), elbow: flip(self.elbow), ahead: [-self.ahead[0], self.ahead[1]], fingers: self.fingers.map(|f| f.map(flip)) }
+    }
+}
+
+impl Hand {
+    fn shift(self, by: Point) -> Self {
+        let go = |p: Point| [p[0] + by[0], p[1] + by[1]];
+        Hand { wrist: go(self.wrist), elbow: go(self.elbow), ahead: self.ahead, fingers: self.fingers.map(|f| f.map(go)) }
     }
 }
 
@@ -96,6 +108,10 @@ pub struct TopView {
     since: f64,
     last: f64,
     read: Vec<(char, f64)>,
+    pointing: Option<usize>, // Some: the right hand is at the trackpad, with so many fingers down
+    spot: Point,             // where its index finger belongs, from the middle of the trackpad
+    slide: [Glide; 2],       // how far the right hand is drawn from the keys
+    was: Option<Point>,      // its palm in the last picture
 }
 
 impl TopView {
@@ -103,6 +119,14 @@ impl TopView {
     pub fn press(&mut self, letter: char, t: f64) {
         self.read.retain(|(l, _)| *l != letter);
         self.read.push((letter, t));
+    }
+
+    /// The right hand steers the pointer with so many fingers on the trackpad (0: above it), or None: it is at the keys.
+    pub fn point(&mut self, fingers: Option<usize>) {
+        if self.pointing.is_none() {
+            self.spot = [0.0; 2]; // every visit starts in the middle
+        }
+        self.pointing = fingers;
     }
 
     /// One camera frame. None: hands not seen, or not for long enough to say where they rest.
@@ -121,6 +145,9 @@ impl TopView {
         if let Some(hands) = hands {
             self.seen = t;
             self.nudge(t, s, hands);
+            self.steer(&hands[1]);
+        } else {
+            self.was = None; // it may come back anywhere
         }
         Some(self.draw(t, s))
     }
@@ -152,6 +179,21 @@ impl TopView {
                     self.shown[h][f][a].to(to, DRIFT, s);
                 }
             }
+        }
+    }
+
+    fn steer(&mut self, p: &[Point; 21]) {
+        let now = [0, 1].map(|a| [5, 9, 13, 17].iter().map(|&j| p[j][a]).sum::<f64>() / 4.0);
+        let was = *self.was.get_or_insert(now);
+        // In pixels first: the noise in the palm's width would shake a hand far from the picture's corner
+        let moved = [0, 1].map(|a| -(now[a] - was[a]) / self.palm[1] * KEYS_A_PALM[a] * SLIDE[a]);
+        if moved[0].hypot(moved[1]) < PAD_STILL {
+            return;
+        }
+        self.was = Some(now);
+        for (a, size) in [TRACKPAD.2, TRACKPAD.3].into_iter().enumerate() {
+            let room = size / 2.0 - PAD_EDGE;
+            self.spot[a] = (self.spot[a] + moved[a]).clamp(-room, room);
         }
     }
 
@@ -191,12 +233,22 @@ impl TopView {
             now
         });
         self.drawn = Some(drawn);
+        let home = [MIRROR - HOME[1][0], HOME[1][1]];
+        let middle = [TRACKPAD.0 + TRACKPAD.2 / 2.0, TRACKPAD.1 + TRACKPAD.3 / 2.0];
+        for a in 0..2 {
+            let to = if self.pointing.is_some() { middle[a] + self.spot[a] - home[a] } else { 0.0 };
+            self.slide[a].to(to, HAND, s);
+        }
+        let slide = self.slide.map(|g| g.at);
         let hands = [0, 1].map(|h| {
             let ([turn, x, y], tips) = drawn[h];
             let hand = anatomy::pose(&anatomy::Palm { turn: turn.at, heel: [x.at, y.at] }, &tips.map(|p| p.map(|v| v.at)));
-            if h == 0 { hand } else { hand.mirror() }
+            if h == 0 { hand } else { hand.mirror().shift(slide) }
         });
-        Pose { hands, glow: self.read.iter().filter(|(_, at)| t - at < GLOW_MS).map(|(l, at)| (*l, 1.0 - ((t - at) / GLOW_MS).clamp(0.0, 1.0))).collect() }
+        let (left, top, wide, tall) = TRACKPAD;
+        let on_pad = |p: &Point| (left..left + wide).contains(&p[0]) && (top..top + tall).contains(&p[1]);
+        let touch = (1..=self.pointing.unwrap_or(0).min(4)).map(|f| hands[1].fingers[f][3]).filter(on_pad).collect();
+        Pose { hands, touch, glow: self.read.iter().filter(|(_, at)| t - at < GLOW_MS).map(|(l, at)| (*l, 1.0 - ((t - at) / GLOW_MS).clamp(0.0, 1.0))).collect() }
     }
 }
 
@@ -280,6 +332,28 @@ mod tests {
         }
         assert_eq!(v.push(t + 60.0 * 33.0, None).unwrap().hands, before.hands); // a short loss does not show either
         assert!(v.push(t + 60.0 * 33.0 + 700.0, None).is_none());
+    }
+
+    #[test]
+    fn only_the_right_hand_goes_to_the_trackpad_and_follows_the_real_one() {
+        let (mut v, mut hands) = (TopView::default(), seen());
+        let (t, keys) = settle(&mut v, &hands);
+        let run = |v: &mut TopView, hands: &Hands, from: usize| (from..from + 30).map(|i| v.push(t + i as f64 * 33.0, Some(hands)).unwrap()).last().unwrap();
+        v.point(Some(1));
+        let there = run(&mut v, &hands, 1);
+        let tip = there.hands[1].fingers[1][3];
+        assert!((tip[0] - 5.25).abs() < 0.4 && (tip[1] - 6.0).abs() < 0.4, "{tip:?}");
+        assert_eq!((there.touch.len(), &there.hands[0]), (1, &keys.hands[0]));
+        // To the player's right and towards them: left and up in the picture
+        hands[1].iter_mut().for_each(|p| *p = [p[0] - 40.0, p[1] - 30.0]);
+        let moved = run(&mut v, &hands, 31).hands[1].fingers[1][3];
+        assert!(moved[0] > tip[0] + 0.4 && moved[1] > tip[1] + 0.4, "{tip:?} {moved:?}");
+        hands[1].iter_mut().for_each(|p| p[0] -= 900.0);
+        let far = run(&mut v, &hands, 61);
+        assert!(far.touch.len() == 1 && far.hands[1].fingers[1][3][0] < TRACKPAD.0 + TRACKPAD.2, "stays on the trackpad");
+        v.point(None);
+        let back = run(&mut v, &hands, 91);
+        assert!(back.touch.is_empty() && (back.hands[1].fingers[1][3][1] - keys.hands[1].fingers[1][3][1]).abs() < 0.5);
     }
 
     #[test]

@@ -1,0 +1,19 @@
+/* The hands from above, sizes in keys. Cel look: one line, flat skin, one hard shadow, no blending */
+.board{height:270px;background:#fff;border-radius:8px}
+.board .deep{fill:#a9b0bb}
+.board .body{fill:#e9edf1}
+.board .trackpad{fill:#dfe4ea;stroke:#c6ccd5;stroke-width:.04}
+.board .side{fill:#a4abb6}
+.board .key{fill:#fbfcfd}
+.board .blank{fill:#cfd5dd}
+.board .space{fill:#a9cbea}
+.board .glow{fill:#ffb31a}
+.board text{font-size:.4px;fill:#4d535c;text-anchor:middle;dominant-baseline:central}
+.board .hand{opacity:.94}
+.board .hand path{stroke-linecap:round;stroke-linejoin:round;fill:none}
+.board .hand .cast{fill:#c3c9d2;transform:translate(.16px,.24px)}
+.board .hand .outline{stroke:#4a2a1e;stroke-width:.15}
+.board .hand .ink{stroke:#4a2a1e;stroke-width:.075}
+.board .hand .skin{fill:#e5aa80}
+.board .hand .shade{fill:#d18f68}
+.board .lost{font-size:.42px}

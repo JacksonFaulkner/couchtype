@@ -1237,6 +1237,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "race-hands"
+version = "0.1.0"
+dependencies = [
+ "race-core",
+]
+
+[[package]]
 name = "race-web"
 version = "0.1.0"
 dependencies = [

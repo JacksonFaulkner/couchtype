@@ -24,7 +24,18 @@ kbd{color:#1d1f21}
 #play{height:min(62vh,50vw);aspect-ratio:16/9;border:2px solid #d5d7da;border-radius:10px;display:block}body.game #text{display:none}body.game #cam{position:fixed;right:40px;bottom:90px;width:240px}body.game #prompt{font-size:26px;min-height:1.4em}body.game main{justify-content:flex-start;gap:10px}
 #see{margin-top:12px;color:#5c6066}body.rec #text{display:none}body.rec #cam{position:fixed;right:40px;top:270px;width:min(44vw,680px)}body.rec #pose{width:46vw}
 body.coach #cam{position:fixed;right:2vw;top:var(--coach-top,160px);width:34vw;z-index:7}
-</style></head><body>
+/* Sticky board: the board on the left, the camera and the drawn hands under each other on the right */
+#above{display:none}
+body.sticky{display:grid;grid-template-columns:minmax(0,1fr) min(32vw,482px);grid-template-rows:auto 1fr auto;column-gap:28px}
+body.sticky header,body.sticky footer{grid-column:1/-1}
+body.sticky main{justify-content:flex-start;gap:10px;min-width:0}body.sticky #form{max-width:none!important}
+body.sticky #row{flex-direction:column;align-items:stretch;justify-content:flex-start;gap:10px}
+/* One line of text above each column, so that board and camera start level; 482px wide, camera and drawing are as high as the board */
+body.sticky #prompt{display:none}body.sticky #form{margin-top:0!important}body.sticky #status{line-height:30px}
+body.sticky #row>div:last-child{order:-1;height:30px;display:flex;gap:16px;align-items:baseline;white-space:nowrap;overflow:hidden}
+body.sticky #ms{font-size:20px;line-height:30px}body.sticky #detail{font-size:14px}
+body.sticky #cam{width:100%}body.sticky #above{display:block;width:100%;height:auto}
+</style><link rel="stylesheet" href="/hands.css"></head><body>
 <header><h1>couch typing live</h1><button id="bLive">live</button><button id="bPractice">practice</button><button id="bDrill">tap drills</button><button id="bRace">timed test</button><button id="bWeb">web</button><button id="bMouse">mouse</button><button id="bDesk">whole Mac</button><button id="bGame">target game</button><button id="bBinds">binds drill</button><button id="bFlow">move trainer</button><button id="bAim">aim trainer</button><button id="bCalib">calibrate</button><button id="bTable">binds table</button><button id="bForm">practice form</button><button id="bBoard">sticky board</button><button id="bWords">single words</button><button id="bCoach">coach</button><button id="bGest">record pinches</button><button id="bLead">leader drill</button><button id="bLearn">learn from practice</button><button id="bClear">clear</button><span id="model"></span></header>
 <main><div id="status">Press p and practise 6 sentences first, it learns this sitting. Then press l for live</div><div id="prompt"></div><div id="field" hidden><canvas id="play" width="1600" height="900"></canvas></div><div id="pose" hidden><div id="hands"></div><div id="track"><div id="bar"></div></div><div id="see"></div></div><canvas id="aim" hidden style="position:fixed;left:2vw;top:170px;width:96vw;height:calc(100vh - 230px);border:2px solid #d5d7da;border-radius:10px;background:#fff;cursor:crosshair;z-index:5"></canvas>
 <canvas id="flow" hidden style="position:fixed;left:0;top:150px;width:100vw;height:calc(100vh - 150px);background:#fff;z-index:5"></canvas>
@@ -43,6 +54,7 @@ body.coach #cam{position:fixed;right:2vw;top:var(--coach-top,160px);width:34vw;z
 <div id="list" tabindex="0" style="height:120px;overflow:auto;border:1px solid #d5d7da;margin-top:8px"><div>list line 1</div><div>list line 2</div><div>list line 3</div><div>list line 4</div><div>list line 5</div><div>list line 6</div><div>list line 7</div><div>list line 8</div><div>list line 9</div><div>list line 10</div><div>list line 11</div><div>list line 12</div><div>list line 13</div><div>list line 14</div><div>list line 15</div><div>list line 16</div><div>list line 17</div><div>list line 18</div><div>list line 19</div><div>list line 20</div><div>list line 21</div><div>list line 22</div><div>list line 23</div><div>list line 24</div><div>list line 25</div><div>list line 26</div><div>list line 27</div><div>list line 28</div><div>list line 29</div><div>list line 30</div><div>list line 31</div><div>list line 32</div><div>list line 33</div><div>list line 34</div><div>list line 35</div><div>list line 36</div><div>list line 37</div><div>list line 38</div><div>list line 39</div><div>list line 40</div></div><div id="two" style="margin-top:8px">↓ you jumped here</div></div>
 <div id="text"><span id="sure"></span><span id="maybe"></span><span id="guess"></span></div></main>
 <div id="row"><div id="cam"><video id="v" autoplay muted playsinline></video><canvas id="dots" width="640" height="360"></canvas></div>
+<svg id="above" class="board" viewBox="-2 -0.45 14 9.25"><g id="keys"></g><g id="over"></g></svg>
 <div><div id="ms"></div><div id="detail"></div></div></div>
 <footer><span><kbd>l</kbd> live</span><span><kbd>p</kbd> practice</span><span><kbd>d</kbd> tap drills</span><span><kbd>w</kbd> web</span><span><kbd>m</kbd> mouse</span><span><kbd>r</kbd> record pinches (<kbd>space</kbd> pause, <kbd>backspace</kbd> delete last take)</span><span><kbd>f</kbd> finger drill</span><span><kbd>o</kbd> coach</span><span><kbd>b</kbd> binds drill</span><span><kbd>v</kbd> move trainer</span><span><kbd>a</kbd> aim trainer (<kbd>z</kbd> drag rounds, <kbd>n</kbd> new/old mouse)</span><span><kbd>?</kbd> binds table</span><span><kbd>j</kbd> practice form</span><span><kbd>e</kbd> leader drill</span><span><kbd>k</kbd> calibrate (<kbd>x</kbd> clear it)</span><span><kbd>t</kbd> target game (<kbd>space</kbd> skip target)</span><span><kbd>space</kbd> sentence done</span><span><kbd>enter</kbd> learn</span><span><kbd>c</kbd> clear</span><span><kbd>backspace</kbd> drop last practice sentence</span><span><kbd>g</kbd> instant guesses on/off</span><span><kbd>esc</kbd> camera off</span></footer>
 <script>
@@ -108,7 +120,26 @@ async function frames(track, token) {
   }
   waiting?.frame.close(); reader.cancel();
 }
+// The hands as seen from above, drawn by the same Rust code as in the timed test (race/hands, make hands)
+let above = null;
+const drawnText = n => new TextDecoder().decode(new Uint8Array(above.memory.buffer, above.output(), n));
+async function aboveLoad() {
+  if (above) return;
+  try {
+    const got = await fetch('/hands.wasm'); if (!got.ok) throw new Error(got.status);
+    above = (await WebAssembly.instantiate(await got.arrayBuffer())).instance.exports;
+    $('keys').innerHTML = drawnText(above.keyboard());
+  } catch (e) { $('over').innerHTML = '<text class="lost" x="5" y="4">drawn hands not built: run  make hands</text>'; }
+}
+function aboveDraw(r, t) {
+  if (!above || !document.body.classList.contains('sticky')) return;
+  if (r.joints) new Float64Array(above.memory.buffer, above.input(), 84).set(r.joints.flat(2));
+  for (const c of r.heard || '') above.press(c.charCodeAt(0), t);
+  above.point(r.mouse ? ({index: 1, middle: 2}[r.holding[1]] || 0) : -1);  // pointer: right hand on the trackpad, two fingers to scroll
+  $('over').innerHTML = drawnText(above.frame(t, r.joints ? 1 : 0));
+}
 function show(r, at) {
+  aboveDraw(r, at);
   g.clearRect(0, 0, 640, 360);
   if (r.hands) for (const hand of r.hands) hand.forEach(([x, y], i) => {
     g.fillStyle = ['#e0c000', '#00a000', '#d000d0', '#0070ff', '#ff5000'][i];
@@ -774,6 +805,7 @@ function coachKey(e) {
 const FORM_LABELS = ['Full name', 'School', 'Current role', 'How did you hear about this role', 'Why do you want to work here', 'Anything else'];
 let form = null;
 function formStart() {
+  document.body.classList.toggle('sticky', !!boardOn); if (boardOn) aboveLoad();
   if (boardOn) return boardOn === 'words' ? wordsStart() : boardStart();
   const kept = JSON.parse(sessionStorage.form || 'null');  // answers survive a refresh, until the tab closes
   form = {fields: FORM_LABELS.map((label, i) => ({label, text: kept?.text[i] ?? ''})), at: kept?.at ?? 0, typing: false, landing: false, note: ''};
@@ -993,7 +1025,7 @@ async function go(m, d = false, weak = false, leaders = false) {
   said = ''; again = false;
   await post('/mouse', {desk: m === 'mac' ? 1 : 0, on: ['mouse', 'mac', 'record', 'binds', 'aim', 'calib', 'form', 'flow'].includes(m) ? 1 : 0, pretend: ['record', 'calib'].includes(m) ? 1 : 0}).catch(e => { if (m === 'mac') setTimeout(() => { off(); $('status').textContent = 'The Mac helper is not built: run  make mac  in the terminal, then try again'; }); });
   $('bDesk').classList.toggle('on', m === 'mac'); $('bBinds').classList.toggle('on', m === 'binds');
-  if (m !== 'form') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); }  // left on screen, a click on a field paused the mouse
+  if (m !== 'form') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); document.body.classList.remove('sticky'); }  // left on screen, a click on a field paused the mouse
   $('flow').hidden = m !== 'flow'; $('bFlow').classList.toggle('on', m === 'flow'); flow = null;
   $('coach').hidden = m !== 'coach'; document.body.classList.toggle('coach', m === 'coach'); $('bCoach').classList.toggle('on', m === 'coach'); coach = null;
   if (m === 'coach') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); return coachStart().catch(e => { $('status').textContent = 'Could not start the coach: ' + e.message; }); }
@@ -1031,7 +1063,7 @@ function off() {
   if (['mouse', 'mac', 'record', 'game', 'binds', 'aim', 'calib', 'form', 'coach', 'flow'].includes(mode)) post('/mouse', {on: 0});
   $('flow').hidden = true; flow = null;
   $('field').hidden = true; $('sandbox').hidden = true; $('aim').hidden = true; $('calib').hidden = true; cal = null; $('form').hidden = true; form = null; $('coach').hidden = true; document.body.classList.remove('coach'); coach = null; if (aim?.film) aimSave(false); aim = null; document.body.classList.remove('game');
-  route(''); run++; mode = 'off'; stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null; $('pose').hidden = true; document.body.classList.remove('rec'); g.clearRect(0, 0, 640, 360);
+  document.body.classList.remove('sticky'); route(''); run++; mode = 'off'; stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null; $('pose').hidden = true; document.body.classList.remove('rec'); g.clearRect(0, 0, 640, 360);
   for (const b of ['bLive', 'bPractice', 'bWeb', 'bDrill', 'bMouse', 'bGest', 'bGame', 'bBinds', 'bAim', 'bCalib', 'bForm', 'bCoach', 'bFlow', 'bDesk']) $(b).className = ''; $('status').textContent = 'Camera off';
 }
 async function learn() { await post('/learn'); go('live'); }

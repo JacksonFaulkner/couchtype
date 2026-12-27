@@ -50,6 +50,8 @@ BASE = Path(os.environ.get("COUCH_MODEL", HERE / "model.pt"))
 QUICK = Path(os.environ.get("COUCH_QUICK", HERE / "quick.pt"))  # optional: no look-ahead, shows a letter sooner, then model.pt corrects it
 LETTERS = " abcdefghijklmnopqrstuvwxyz "  # class 0 is the CTC blank
 RACE, RACES = ROOT / "race" / "web" / "dist", Path(os.environ.get("COUCH_RACES", ROOT / "data_race"))  # the timed test: its built page / its saved rounds, local like data/
+DRAWN = {"/hands.css": (ROOT / "race" / "hands" / "hands.css", "text/css"),  # the drawn hands next to the sticky board
+         "/hands.wasm": (ROOT / "race" / "target" / "wasm32-unknown-unknown" / "release" / "race_hands.wasm", "application/wasm")}
 PRACTICE = Path(os.environ.get("COUCH_PRACTICE", ROOT / "data_live"))  # practice tracks stay local, like data/
 MOVING = float(os.environ.get("COUCH_MOVING", 0.3))  # fastest fingertip, in feature units
 QUIET_MS = 700  # letters are ignored once the hands have been still this long
@@ -75,6 +77,11 @@ def decode_frame(body, fmt, w, h):
     if fmt in ("BGRA", "BGRX"):
         return cv2.cvtColor(raw.reshape(h, w, 4), cv2.COLOR_BGRA2BGR)
     return cv2.imdecode(raw, cv2.IMREAD_COLOR)
+
+
+def joints(xy):
+    """All 21 points of both hands in picture pixels, for the drawn hands. NaN is not JSON: then none."""
+    return None if xy is None or not np.isfinite(xy).all() else np.asarray(xy, float).round(1).tolist()
 
 
 def typed_share(logps, text):
@@ -284,7 +291,7 @@ class Engine:
                 switch = self.toggled(xy, conf, t)
                 if self.desk:
                     self.desk.tell(xy is not None, self.mouse.holding())
-                return dict(desk=self.desk and self.desk.view(), hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), mouse=state, holding=self.mouse.holding(),
+                return dict(desk=self.desk and self.desk.view(), joints=joints(xy), hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), mouse=state, holding=self.mouse.holding(),
                             allowed=self.mouse.out.allowed(), pad=self.pad_box(xy, w, h), did=self.mouse.did(), switch=switch, stroke=self.mouse.stroke, ms=dict(track=1e3 * (time.perf_counter() - t0)))
             hands = self.tracker.step(img, t)
             t1 = time.perf_counter()
@@ -305,8 +312,8 @@ class Engine:
                 h, w = img.shape[:2]
                 if self.desk:
                     self.desk.tell(True, self.seeing(), landing=self.landing is not None)
-                return dict(hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), landing=self.landing is not None, switch=switch, typing=True, desk=self.desk and self.desk.view(), ms=dict(track=1e3 * (t1 - t0)))
-            event, cmds = None, []
+                return dict(joints=joints(xy), hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), landing=self.landing is not None, switch=switch, typing=True, desk=self.desk and self.desk.view(), ms=dict(track=1e3 * (t1 - t0)))
+            event, cmds, heard = None, [], ""  # heard: letters the net gave on this frame, for the drawn hands
             self.dn = getattr(self, "dn", 0) + 1
             if self.mouse and self.dn % 15 == 0:
                 dlog("typing frame ready", self.ready, "practice", self.practice is not None, "text", repr(self.text), "moved", self.moved)
@@ -355,7 +362,10 @@ class Engine:
                 if logp is not None:
                     if self.practice is not None:
                         self.logps.append(logp)
-                    self.late.append(0 if idle else int(logp.argmax()))
+                    top = 0 if idle else int(logp.argmax())
+                    if 0 < top < len(LETTERS) and top != (self.late[-1] if self.late else 0):
+                        heard += LETTERS[top]
+                    self.late.append(top)
                     if idle:  # resting hands type nothing
                         logp = np.full(29, -12.0, np.float32)
                         logp[0] = 0
@@ -386,7 +396,7 @@ class Engine:
             if self.desk and self.mouse_paused:
                 self.desk.text("".join(d + " " for d in self.done) + self.text)
                 self.desk.tell(True, self.seeing(), "".join(d + " " for d in self.done) + self.text + self.maybe, lifted=bool(lifted))
-            return dict(desk=self.desk and self.desk.view(), hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), conf=float(np.median(conf)),
+            return dict(desk=self.desk and self.desk.view(), joints=joints(xy), heard=heard, hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), conf=float(np.median(conf)),
                         ready=self.ready, text="".join(d + " " for d in self.done) + self.text, maybe=self.maybe, guess="" if self.nav and self.nav.mode != "type" else self.guess(), event=event,
                         cmds=cmds, switch=switch, lifted=lifted, erased=self.erased, nav=self.nav.mode if self.nav else None,
                         ms=dict(track=1e3 * (t1 - t0), read=1e3 * (t2 - t1)))
@@ -816,6 +826,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps(dict(mouse.table(), old=any(f.stat().st_mtime > STARTED for f in HERE.glob('*.py')))).encode())
         if path == "/sentences":
             return self.reply(200, json.dumps(dict(sentences=least_practised())).encode())
+        if path in DRAWN:
+            f, kind = DRAWN[path]
+            return self.reply(200, f.read_bytes(), kind) if f.is_file() else self.reply(404)
         if path == "/race":
             path = "/race/index.html"
         if path.startswith("/race/"):

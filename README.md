@@ -2,11 +2,15 @@
 
 A typing test with no keyboard. A webcam watches your hands, you tap your fingers on a couch cushion as if a keyboard were there, and the words show up on screen.
 
+![A 15-second round at 99 words per minute, every word right](docs/99wpm.gif)
+
+*My best round so far: 99 wpm with every word right, recorded off the screen. [Sharper video](docs/99wpm.mp4).*
+
 ![A 15-second round at 97 words per minute](docs/demo.gif)
 
-*A real 15-second round at 97 wpm, replayed at its original speed. The app saves hand points instead of video, so the dark panel shows those where the camera picture would be. The hands on the keyboard are drawn from the same points.*
+*Another real 15-second round, at 97 wpm, replayed at its original speed. The app saves hand points instead of video, so the dark panel shows those where the camera picture would be. The hands on the keyboard are drawn from the same points.*
 
-My 15-second rounds: median 78 wpm, best 97, with 88% of words right (45 rounds; ones that were abandoned or failed outright are left out). On a real keyboard my best is 133.
+My best 15-second round is 99 wpm. A typical one is slower: over my first 45, the median was 78 wpm with 88% of words right (ones that were abandoned or failed outright are left out). On a real keyboard my best is 133.
 
 ## How it works
 
@@ -36,6 +40,7 @@ The trained weights are **not in this repo**, because the files also contain the
 
 ```sh
 make race      # build the timed test
+make hands     # build the drawn hands for the sticky board
 make restart   # start the app
 ```
 
@@ -57,6 +62,7 @@ http://localhost:8766 has the rest: free typing, and an air mouse in which touch
 | Folder | Contents |
 |---|---|
 | `race/core` | Net, decoder, scoring and hand drawing in Rust, no browser code |
+| `race/hands` | The drawn hands for the other pages, as a small WebAssembly file |
 | `race/web` | The page, in Leptos |
 | `race/mac` | Types into other Mac apps |
 | `race/train` | Training on phone clips |

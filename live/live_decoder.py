@@ -37,10 +37,13 @@ def tables(size, cache=HERE):
 
 class LiveDecoder:
     def __init__(self, vocab=20000, beam=200, lm_weight=.85, oov_start=14., oov_letter=2., backoff=.4, soften=.5,
-                 floor=0., spread=float(os.environ.get("COUCH_SPREAD", .1)), min_p=1e-3, commit_mass=.95, max_open_words=4, allow_backspace=False, blank_scale=.5, cache=HERE):
+                 floor=0., spread=float(os.environ.get("COUCH_SPREAD", .1)), min_p=1e-3, commit_mass=.95, max_open_words=4, allow_backspace=False, blank_scale=.5, alone=0., cache=HERE):
         # 2026-12-20 swarm, checked on day-2 sentences: trust the net's letters more. blank 1 -> .5, lm 1.1 -> .85, beam 100 -> 200:
         # cold letters wrong 31.3% -> 26.1% (50+ wpm 42% -> 33%). Slow typing gets slightly more extra letters.
         self.blank_scale = blank_scale
+        # alone: share of the first word's chance that is "any word at all" instead of "a word that starts a sentence". Fields often
+        # hold one word, and "lamp" starts no sentence. .5: words alone right 69 -> 73%, sentences the same (2026-12-24, two nets)
+        self.alone = alone
         extra = [] if isinstance(vocab, int) else [w.lower() for w in vocab]
         self.uni, self.pre, self.bi, self.tri = tables(vocab if isinstance(vocab, int) else 20000, cache)
         for w in extra:                                    # names etc. score like a fairly common word
@@ -63,7 +66,9 @@ class LiveDecoder:
         if u is None: return -self.o0 - self.o1 * len(w)
         x = self.tri.get(prev + " " + w)                   # prev: the last two words, "a b"
         if x is None: x = self.bi.get(prev.rpartition(" ")[2] + " " + w)
-        return x if x is not None else self.back + u
+        x = x if x is not None else self.back + u
+        if self.alone and not prev: x = math.log((1 - self.alone) * math.exp(x) + self.alone * math.exp(u))
+        return x
 
     def _partial(self, prev, w):
         oov = -self.o0 - self.o1 * len(w)

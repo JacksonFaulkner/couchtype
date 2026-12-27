@@ -50,6 +50,15 @@ class LiveNet:
         self.out_w, self.out_b = s["out.weight"][..., 0].copy(), s["out.bias"]
         self.reset()
 
+    def dump(self):
+        """The weights alone, for the Rust copy of this net (race/core/src/net.rs). No training clips, unlike the .pt."""
+        parts = [self.inp.w, self.inp.b]
+        for w, b, conv, _ in self.blocks:
+            parts += [w, b, conv.w, conv.b]
+        parts += [self.pool0, self.pool1, self.pool_b, self.out_w, self.out_b]
+        head = np.array([self.inp.n_in, len(self.inp.b), len(self.out_b), self.peek], "<u4").tobytes()
+        return head + b"".join(np.ascontiguousarray(p, "<f4").tobytes() for p in parts)
+
     def reset(self):
         """Forget history: the next frame starts a new clip."""
         self.inp.reset()

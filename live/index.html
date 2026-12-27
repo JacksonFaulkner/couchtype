@@ -25,7 +25,7 @@ kbd{color:#1d1f21}
 #see{margin-top:12px;color:#5c6066}body.rec #text{display:none}body.rec #cam{position:fixed;right:40px;top:270px;width:min(44vw,680px)}body.rec #pose{width:46vw}
 body.coach #cam{position:fixed;right:2vw;top:var(--coach-top,160px);width:34vw;z-index:7}
 </style></head><body>
-<header><h1>couch typing live</h1><button id="bLive">live</button><button id="bPractice">practice</button><button id="bDrill">tap drills</button><button id="bWeb">web</button><button id="bMouse">mouse</button><button id="bGame">target game</button><button id="bBinds">binds drill</button><button id="bFlow">move trainer</button><button id="bAim">aim trainer</button><button id="bCalib">calibrate</button><button id="bTable">binds table</button><button id="bForm">practice form</button><button id="bCoach">coach</button><button id="bGest">record pinches</button><button id="bLead">leader drill</button><button id="bLearn">learn from practice</button><button id="bClear">clear</button><span id="model"></span></header>
+<header><h1>couch typing live</h1><button id="bLive">live</button><button id="bPractice">practice</button><button id="bDrill">tap drills</button><button id="bRace">timed test</button><button id="bWeb">web</button><button id="bMouse">mouse</button><button id="bDesk">whole Mac</button><button id="bGame">target game</button><button id="bBinds">binds drill</button><button id="bFlow">move trainer</button><button id="bAim">aim trainer</button><button id="bCalib">calibrate</button><button id="bTable">binds table</button><button id="bForm">practice form</button><button id="bBoard">sticky board</button><button id="bWords">single words</button><button id="bCoach">coach</button><button id="bGest">record pinches</button><button id="bLead">leader drill</button><button id="bLearn">learn from practice</button><button id="bClear">clear</button><span id="model"></span></header>
 <main><div id="status">Press p and practise 6 sentences first, it learns this sitting. Then press l for live</div><div id="prompt"></div><div id="field" hidden><canvas id="play" width="1600" height="900"></canvas></div><div id="pose" hidden><div id="hands"></div><div id="track"><div id="bar"></div></div><div id="see"></div></div><canvas id="aim" hidden style="position:fixed;left:2vw;top:170px;width:96vw;height:calc(100vh - 230px);border:2px solid #d5d7da;border-radius:10px;background:#fff;cursor:crosshair;z-index:5"></canvas>
 <canvas id="flow" hidden style="position:fixed;left:0;top:150px;width:100vw;height:calc(100vh - 150px);background:#fff;z-index:5"></canvas>
 <canvas id="calib" hidden style="position:fixed;left:2vw;top:170px;width:96vw;height:calc(100vh - 230px);border:2px solid #d5d7da;border-radius:10px;background:#fff;z-index:5"></canvas>
@@ -44,7 +44,7 @@ body.coach #cam{position:fixed;right:2vw;top:var(--coach-top,160px);width:34vw;z
 <div id="text"><span id="sure"></span><span id="maybe"></span><span id="guess"></span></div></main>
 <div id="row"><div id="cam"><video id="v" autoplay muted playsinline></video><canvas id="dots" width="640" height="360"></canvas></div>
 <div><div id="ms"></div><div id="detail"></div></div></div>
-<footer><span><kbd>l</kbd> live</span><span><kbd>p</kbd> practice</span><span><kbd>d</kbd> tap drills</span><span><kbd>w</kbd> web</span><span><kbd>m</kbd> mouse</span><span><kbd>r</kbd> record pinches (<kbd>space</kbd> pause, <kbd>backspace</kbd> delete last take)</span><span><kbd>f</kbd> finger drill</span><span><kbd>o</kbd> coach</span><span><kbd>b</kbd> binds drill</span><span><kbd>v</kbd> move trainer</span><span><kbd>a</kbd> aim trainer</span><span><kbd>?</kbd> binds table</span><span><kbd>j</kbd> practice form</span><span><kbd>e</kbd> leader drill</span><span><kbd>k</kbd> calibrate (<kbd>x</kbd> clear it)</span><span><kbd>t</kbd> target game (<kbd>space</kbd> skip target)</span><span><kbd>space</kbd> sentence done</span><span><kbd>enter</kbd> learn</span><span><kbd>c</kbd> clear</span><span><kbd>backspace</kbd> drop last practice sentence</span><span><kbd>g</kbd> instant guesses on/off</span><span><kbd>esc</kbd> camera off</span></footer>
+<footer><span><kbd>l</kbd> live</span><span><kbd>p</kbd> practice</span><span><kbd>d</kbd> tap drills</span><span><kbd>w</kbd> web</span><span><kbd>m</kbd> mouse</span><span><kbd>r</kbd> record pinches (<kbd>space</kbd> pause, <kbd>backspace</kbd> delete last take)</span><span><kbd>f</kbd> finger drill</span><span><kbd>o</kbd> coach</span><span><kbd>b</kbd> binds drill</span><span><kbd>v</kbd> move trainer</span><span><kbd>a</kbd> aim trainer (<kbd>z</kbd> drag rounds, <kbd>n</kbd> new/old mouse)</span><span><kbd>?</kbd> binds table</span><span><kbd>j</kbd> practice form</span><span><kbd>e</kbd> leader drill</span><span><kbd>k</kbd> calibrate (<kbd>x</kbd> clear it)</span><span><kbd>t</kbd> target game (<kbd>space</kbd> skip target)</span><span><kbd>space</kbd> sentence done</span><span><kbd>enter</kbd> learn</span><span><kbd>c</kbd> clear</span><span><kbd>backspace</kbd> drop last practice sentence</span><span><kbd>g</kbd> instant guesses on/off</span><span><kbd>esc</kbd> camera off</span></footer>
 <script>
 const $ = id => document.getElementById(id), v = $('v'), g = $('dots').getContext('2d');
 let mode = 'off', stream = null, run = 0, sentences = [], prompt = '', said = '', lag = [], skipped = 0, again = false, cmds = [];
@@ -138,6 +138,7 @@ function show(r, at) {
       {rest: 'Cannot see both hands on the cushion', ready: 'Ready', move: 'Moving', scroll: 'Scrolling', drag: 'Dragging', nothing: 'Nothing on that pair', ...LEADS}[r.mouse] || BIND_NAME[r.mouse] || r.mouse;
     $('prompt').textContent = 'Right index: move, then left middle click, left index right click, left ring centres.  Right middle: scroll.  Hold a left pinch first for the rest.' + `  Seeing: left ${r.holding[0]}, right ${r.holding[1]}`;
   }
+  if (mode === 'mac' && r.desk) $('status').textContent = r.allowed === false ? 'macOS is blocking the mouse: allow your terminal in System Settings > Privacy & Security > Accessibility' : !r.hands ? 'Cannot see both hands' : (r.desk.note ? r.desk.note + '.  ' : '') + (r.desk.typing ? `Typing into ${r.desk.field}${r.landing ? ' (rest your fingers first)' : ''}` : 'Mouse');
   if (mode === 'binds' && r.mouse) binds(r);
   if (r.did) { if (keyed.n !== r.did[0]) { if (keyed.n != null && r.did[1] === 'escape') keyed.at = performance.now(); keyed.n = r.did[0]; } }
   if (mode === 'flow' && r.mouse) flowStep(r);
@@ -338,7 +339,7 @@ function binds(r) {
 const aimNote = (kind, more = {}) => aim?.events?.push({kind, wall: Date.now(), ...more});
 function aimRecord() {
   const b = $('aim').getBoundingClientRect();
-  aim.events = [{kind: 'start', wall: Date.now(), box: [b.left + screenX, b.top + screenY + (outerHeight - innerHeight), b.width, b.height]}];
+  aim.events = [{kind: 'start', what: aim.drag ? 'drag' : 'aim', wall: Date.now(), box: [b.left + screenX, b.top + screenY + (outerHeight - innerHeight), b.width, b.height]}];
   aim.film = clip(); post('/aim-start');
 }
 async function aimSave(kept) {
@@ -349,10 +350,11 @@ async function aimSave(kept) {
 // Aim trainer on the real pointer: steer with the right index, click with the left middle. Rounds of 20 targets in three
 // sizes; a click on a target is a hit (time from when it showed), anywhere else a miss. Best rounds stay in this browser.
 const AIM = {sizes: [70, 45, 28], per: 20};
-let aim = null;
+let aim = null, aimDrag = false;  // z in the aim trainer: drag rounds (hold left middle on the dot, steer, let go in the ring)
 function aimStart() {
   const c = $('aim'); c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio;
-  aim = {stage: 'start', target: null, hits: [], misses: 0, n: 0, flash: null, best: JSON.parse(localStorage.aimBest || 'null')};
+  aim = {stage: 'start', target: null, hits: [], misses: 0, n: 0, flash: null, held: null, drag: aimDrag, best: JSON.parse(localStorage[aimDrag ? 'dragBest' : 'aimBest'] || 'null')};
+  aimFixes(false).catch(() => {});
   aimDraw();
 }
 function aimSpawn() {
@@ -360,11 +362,27 @@ function aimSpawn() {
   let x, y;
   do { x = m + Math.random() * (c.width - 2 * m); y = m + Math.random() * (c.height - 2 * m); } while (old && Math.hypot(x - old.x, y - old.y) < c.width * 0.25);
   aim.target = {x, y, r, at: performance.now(), size: aim.n % 3};
-  aimNote('target', {x: x / c.width, y: y / c.height, r: r / c.width, size: aim.n % 3});
+  if (aim.drag) {  // drop zone: same size ring, a quarter to half the box away
+    let zx, zy;
+    do { zx = m + Math.random() * (c.width - 2 * m); zy = m + Math.random() * (c.height - 2 * m); } while (Math.hypot(zx - x, zy - y) < c.width * 0.25 || Math.hypot(zx - x, zy - y) > c.width * 0.5);
+    aim.target.zone = {x: zx, y: zy, r: r * 1.3};
+    aimNote('target', {x: x / c.width, y: y / c.height, r: r / c.width, size: aim.n % 3, drag: 1, zx: zx / c.width, zy: zy / c.height, zr: r * 1.3 / c.width});
+  } else aimNote('target', {x: x / c.width, y: y / c.height, r: r / c.width, size: aim.n % 3});
+}
+let fixes = null;  // is the mouse running with the fixes of 2026-12-24? The app knows; n in the aim trainer switches
+async function aimFixes(flip) { const r = await post('/fixes', {flip: flip ? 1 : 0}).then(x => x.json ? x.json() : x); fixes = r.fixes; }
+async function aimFlip() {  // a round is played with one version only: switching starts it over
+  if (aim.stage === 'play') { const saved = aimSave(false); aim.stage = 'switching'; await saved; }
+  await aimFixes(true);
+  if (mode === 'aim') aimStart();
 }
 function aimLine() {
   if (!aim) return '';
-  if (aim.stage === 'start') return 'Click the circle in the middle to start: steer with right INDEX, click with left MIDDLE';
+  if (aim.stage !== 'play' && fixes !== null) return `${aim.drag ? 'DRAG rounds' : 'Click rounds'} (z switches).  Mouse: ${fixes ? 'NEW' : 'OLD'} (n switches).  ` + aimSay();
+  return aimSay();
+}
+function aimSay() {
+  if (aim.stage === 'start') return 'Click the circle in the middle to start: steer with right INDEX, click with left MIDDLE' + (aim.drag ? '. Then hold left MIDDLE on each dot, steer it into the ring, let go' : '');
   if (aim.stage === 'done') return 'Round done. Click the circle to go again';
   const med = aim.hits.length ? [...aim.hits].map(h => h.ms).sort((a, b) => a - b)[aim.hits.length >> 1] / 1e3 : 0;
   return `Target ${aim.n + 1} of ${AIM.per}   ·   ${aim.hits.length} hits, ${aim.misses} misses   ·   ${med.toFixed(2)} s typical`;
@@ -389,8 +407,13 @@ function aimDraw() {
     else say('Steer with right INDEX, click with left MIDDLE', H / 2 - 120 * d, 30);
   }
   const t = aim.target;
+  if (t?.zone) {
+    const z = t.zone; g.beginPath(); g.arc(z.x, z.y, z.r, 0, 7); g.setLineDash([10 * d, 8 * d]); g.strokeStyle = '#1f5fa8'; g.lineWidth = 4 * d; g.stroke(); g.setLineDash([]);
+    if (aim.held) { g.beginPath(); g.moveTo(t.x, t.y); g.lineTo(aim.held.x, aim.held.y); g.strokeStyle = '#d5d7da'; g.lineWidth = 2 * d; g.stroke(); }
+  }
   if (t) {
-    for (const [k, col] of [[1, '#c43d00'], [0.66, '#fff'], [0.33, '#c43d00']]) { g.beginPath(); g.arc(t.x, t.y, t.r * k, 0, 7); g.fillStyle = col; g.fill(); }
+    const cx = aim.held ? aim.held.x : t.x, cy = aim.held ? aim.held.y : t.y;
+    for (const [k, col] of [[1, '#c43d00'], [0.66, '#fff'], [0.33, '#c43d00']]) { g.beginPath(); g.arc(cx, cy, t.r * k, 0, 7); g.fillStyle = col; g.fill(); }
     if (t.start) say(aim.stage === 'done' ? 'AGAIN' : 'START', t.y, 20, '#fff');
   }
   if (aim.flash && performance.now() - aim.flash.at < 300) {
@@ -403,6 +426,11 @@ $('aim').addEventListener('mousedown', e => {
   const c = $('aim'), b = c.getBoundingClientRect(), x = (e.clientX - b.left) * c.width / b.width, y = (e.clientY - b.top) * c.height / b.height, t = aim.target;
   const hit = t && Math.hypot(x - t.x, y - t.y) <= t.r;
   aim.flash = {x, y, hit, at: performance.now()};
+  if (aim.stage === 'play' && t?.zone) {  // drag round: press on the dot picks it up; the drop decides hit or miss
+    if (hit) { aim.held = {x: t.x, y: t.y, ox: x - t.x, oy: y - t.y, px: x, py: y, moved: false, at: performance.now()}; aimNote('press', {x: x / c.width, y: y / c.height}); }
+    else { aim.misses++; aimNote('miss', {x: x / c.width, y: y / c.height, why: 'press'}); }
+    aimDraw(); return;
+  }
   if (aim.stage === 'play') aimNote(hit ? 'hit' : 'miss', {x: x / c.width, y: y / c.height});
   if (aim.stage !== 'play') {
     if (hit) { aim.stage = 'play'; aim.hits = []; aim.misses = 0; aim.n = 0; aim.target = null; aimRecord(); aimSpawn(); }
@@ -415,6 +443,27 @@ $('aim').addEventListener('mousedown', e => {
   } else aim.misses++;
   aimDraw();
 });
+function aimXY(e) { const c = $('aim'), b = c.getBoundingClientRect(); return [(e.clientX - b.left) * c.width / b.width, (e.clientY - b.top) * c.height / b.height, c]; }
+$('aim').addEventListener('mousemove', e => {
+  const h = aim?.held; if (!h) return;
+  const [x, y, c] = aimXY(e);
+  if (!h.moved && Math.hypot(x - h.px, y - h.py) >= 8 * devicePixelRatio) { h.moved = true; aimNote('drag', {x: x / c.width, y: y / c.height}); }
+  h.x = x - h.ox; h.y = y - h.oy; aimDraw();
+});
+$('aim').addEventListener('mouseup', e => {
+  const h = aim?.held, t = aim?.target; if (!h || !t?.zone) return;
+  const [x, y, c] = aimXY(e); aim.held = null;
+  const dx = x - h.ox, dy = y - h.oy, err = Math.hypot(dx - t.zone.x, dy - t.zone.y), ok = err <= t.zone.r;
+  aimNote('drop', {x: dx / c.width, y: dy / c.height, err: err / c.width, hit: ok ? 1 : 0, moved: h.moved ? 1 : 0, held_ms: Math.round(performance.now() - h.at)});
+  aim.flash = {x: dx, y: dy, hit: ok, at: performance.now()};
+  if (!ok) { aim.misses++; aimDraw(); return; }  // missed drop: the dot goes back, try again
+  aim.hits.push({ms: performance.now() - t.at, size: t.size}); aim.n++;
+  if (aim.n >= AIM.per) {
+    aim.stage = 'done'; const s = aimSummary(); aimNote('end', s); aimSave(true);
+    if (!aim.best || s.acc > aim.best.acc || s.acc === aim.best.acc && s.time < aim.best.time) { aim.best = s; localStorage.dragBest = JSON.stringify(s); }
+  } else aimSpawn();
+  aimDraw();
+});
 // Move trainer: centre with the left ring, reposition the open right hand, close where it is comfortable, slide one way.
 // Each step goes on by itself. No click needed: resting on the target counts. Sprints of 20, up and down three times as often, weak
 // directions more. A direction gets smaller, further targets as it gets quick and straight. Every sprint is saved on this Mac
@@ -425,7 +474,7 @@ const keyed = {n: null, at: -1e9};  // the mouse's action count, and when it las
 let flow = null;
 function flowStart() {
   const c = $('flow'); c.width = c.clientWidth * devicePixelRatio; c.height = c.clientHeight * devicePixelRatio;
-  flow = {step: 'centre', way: null, did: null, at: null, from: null, path: [], open: 0, on: 0, begun: 0, done: 0, note: '', says: '', sprint: [], book: JSON.parse(localStorage.flowBook2 || '{}'), best: +localStorage.flowBest || 0};
+  flow = {step: 'centre', way: null, did: null, at: null, from: null, path: [], open: 0, on: 0, begun: 0, done: 0, note: '', says: '', sprint: [], touch: 0, dist: 1e9, low: 1, lows: [], room: null, book: JSON.parse(localStorage.flowBook2 || '{}'), best: +localStorage.flowBest || 0};
   flowNext(); flowDraw(); flowRecord();
 }
 const flowNote = (kind, more = {}) => flow?.events?.push({kind, wall: Date.now(), ...more});
@@ -435,6 +484,15 @@ async function flowSave(whole) {
   const f = flow, events = f?.events; if (!events) return; f.events = null;
   const r = await post('/aim-end', {keep: whole ? 1 : 0, learn: whole ? 1 : 0}, JSON.stringify(events)).catch(() => null);
   if (flow === f && whole) { f.says = r?.says || ''; flowRecord(); }
+}
+// Going down, the hand comes towards the body and runs out of room: 5 of 8 slides that started close failed, 2 of 15 that started nearer the
+// laptop (2026-12-23). 'short' when the hand, as high in the picture as it is now, cannot go far enough down for this dot.
+function flowRoom(r) {
+  const f = flow, y = r.pad?.[1]; if (y == null) return null;
+  if (f.step === 'slide') f.low = Math.min(f.low, y);
+  if (FLOW[f.way][1] <= 0 || (f.step !== 'open' && f.step !== 'close')) return null;
+  const end = Math.min(.505, [...f.lows].sort((a, b) => a - b)[2] ?? 1);  // as far as this hand was seen to come, a stray reading or two aside
+  return y < end + r.pad[5] * (flowTarget().y - innerHeight / 2) / screen.height + .01 ? 'short' : 'ok';
 }
 function flowNext() {
   const f = flow, pool = Object.keys(FLOW).filter(k => k !== f.way), w = k => { const b = f.book[k]; return (k === 'up' || k === 'down' ? 3 : 1) * (b ? 1 + Math.min(b.off / 12, 3) + Math.min(b.s, 3) : 4); };
@@ -454,26 +512,27 @@ function flowStep(r) {
   const now = performance.now(), fired = f.did !== null && r.did[0] !== f.did ? r.did[1] : null; f.did = r.did[0];
   const right = r.holding[1], steering = r.mouse === 'move' || r.mouse === 'home';
   if (f.won && now - f.won > 250) flowNext();
+  if (fired === 'home' && f.step === 'slide' && !f.won && f.touch && f.dist <= 2 * flowTarget().r) flowHit(f.touch + 150, true);  // was on the dot and centred before it counted
   if (fired === 'home') { if (f.won) flowNext(); Object.assign(f, {step: 'open', open: 0, from: null, path: []}); }  // centring starts the move over, whenever it comes
   else if (f.won) ;
   else if (f.step === 'open') {
     f.open = right === 'open' && r.hands ? f.open || now : 0;
     if (f.open && now - f.open > 150) f.step = 'close';
   } else if (f.step === 'close') {
-    if (steering && f.at) { Object.assign(f, {step: 'slide', from: {...f.at}, path: [{...f.at}], begun: now, on: 0}); const t = flowTarget(); flowNote('slide', {way: f.way, level: flowLevel(), dx: (t.x - f.from.x) / innerWidth, dy: (t.y - f.from.y) / innerWidth}); }
+    if (steering && f.at) { Object.assign(f, {step: 'slide', from: {...f.at}, path: [{...f.at}], begun: now, on: 0, touch: 0, dist: 1e9, low: 1}); const t = flowTarget(); flowNote('slide', {way: f.way, level: flowLevel(), dx: (t.x - f.from.x) / innerWidth, dy: (t.y - f.from.y) / innerWidth}); }
   } else if (f.step === 'slide' && f.at) {
     const t = flowTarget(), p = f.at, last = f.path.at(-1); if (Math.hypot(p.x - last.x, p.y - last.y) > 2) f.path.push({...p});
-    f.on = Math.hypot(p.x - t.x, p.y - t.y) <= t.r ? f.on || now : 0;
+    f.dist = Math.hypot(p.x - t.x, p.y - t.y); f.on = f.dist <= t.r ? f.on || now : 0; if (f.on) f.touch = f.on;
     if (f.on && now - f.on > 150) flowHit(now);
     else if (right === 'open') { f.missed++; flowNote('short', {way: f.way}); flowMark(false); Object.assign(f, {step: 'centre', note: 'Let go before the dot. Centre, same one again', path: [], from: null}); }
   }
   $('status').textContent = !r.allowed ? 'macOS is blocking the mouse. Start the app from your own terminal, or allow that terminal in System Settings > Privacy & Security > Accessibility' : (!r.hands ? 'Cannot see both hands.  ' : '') + `sprint ${f.sprint.length} of ${SPRINT}   ·   seeing: left ${r.holding[0]}, right ${right}`;
-  flowDraw();
+  f.room = flowRoom(r); flowDraw();
 }
-function flowHit(now) {
+function flowHit(now, early = false) {
   const f = flow, s = (now - f.begun - 150) / 1e3, off = flowOff(), b = f.book[f.way];
   f.book[f.way] = {...(b ? {s: .7 * b.s + .3 * s, off: .7 * b.off + .3 * Math.abs(off), n: b.n + 1} : {s, off: Math.abs(off), n: 1}), level: b?.level ?? 0, row: b?.row ?? 0};
-  flowNote('hit', {way: f.way, s, off}); f.sprint.push(s); f.done++; f.won = now; flowMark(!f.missed && s < 1.5 && Math.abs(off) < 20);
+  flowNote('hit', {way: f.way, s, off, early}); f.lows = [...f.lows, f.low].slice(-30); f.sprint.push(s); f.done++; f.won = now; flowMark(!f.missed && s < 1.5 && Math.abs(off) < 20);
   f.note = `✓ ${f.way}: ${s.toFixed(1)} s, set off ${Math.abs(off).toFixed(0)}° ${Math.abs(off) < 10 ? 'from straight, good' : off > 0 ? 'too far clockwise' : 'too far anticlockwise'}`;
   if (f.sprint.length < SPRINT) return;
   const mid = [...f.sprint].sort((a, b) => a - b)[SPRINT >> 1]; f.note = `SPRINT DONE: ${mid.toFixed(2)} s a move` + (f.best && mid >= f.best ? `   (best ${f.best.toFixed(2)})` : '   NEW BEST');
@@ -505,6 +564,7 @@ function flowDraw() {
   const steps = [['centre', '1  Tap left RING: pointer to the middle'], ['open', '2  Right hand OPEN: move it to a comfortable spot'], ['close', '3  Close right INDEX right there'], ['slide', `4  Slide ${f.way.toUpperCase()} and rest on the dot`]];
   steps.forEach(([k, s], i) => { const on = k === f.step && !f.won; say(s, 30, 34 + i * 34, on ? 25 : 18, on ? '#0070ff' : '#9a9da2'); });
   say(f.note, 30, 34 + 4 * 34, 18, f.won ? '#1f7a3a' : '#8a5a00'); say(f.says, 30, 34 + 5 * 34, 16, '#5c6066');
+  if (f.room) say(f.room === 'short' ? 'Too close to you to go down: open hand, move it nearer the LAPTOP' : 'Good spot, room to go down', 30, 34 + 6 * 34, 22, f.room === 'short' ? '#c43d00' : '#1f7a3a');
   Object.keys(FLOW).forEach((k, i) => { const s = f.book[k]; say(`${k.padEnd(10)} ${s?.n ? `${s.s.toFixed(1)} s ${s.off.toFixed(0).padStart(3)}° off  level ${s.level + 1}` : '-'}`, innerWidth - 380, 24 + i * 22, 14, '#5c6066'); });
 }
 // A left pinch misread as the index right-clicks: Chrome's menu came up and the next click opened View Page Source.
@@ -714,6 +774,7 @@ function coachKey(e) {
 const FORM_LABELS = ['Full name', 'School', 'Current role', 'How did you hear about this role', 'Why do you want to work here', 'Anything else'];
 let form = null;
 function formStart() {
+  if (boardOn) return boardOn === 'words' ? wordsStart() : boardStart();
   const kept = JSON.parse(sessionStorage.form || 'null');  // answers survive a refresh, until the tab closes
   form = {fields: FORM_LABELS.map((label, i) => ({label, text: kept?.text[i] ?? ''})), at: kept?.at ?? 0, typing: false, landing: false, note: ''};
   formDraw();
@@ -721,44 +782,64 @@ function formStart() {
 async function formMode(typing, why = '') {
   if (!form) return;
   const mine = form, was = form.typing, f = form.fields[form.at];
-  form.typing = typing; form.landing = typing;
+  form.typing = typing; form.landing = typing; if (typing) form.cut = '';
   if (typing) form.seen = performance.now();  // the 1 s hands-off escape counts from here
   formDraw();
   const r = await post('/mouse-pause', {on: typing ? 1 : 0, why}).catch(() => null);
-  if (!typing && was && r?.read) {
+  if (!typing && was && r?.back && f) { f.text += (form?.cut || '').slice(0, r.back); if (form?.board) boardNote('restore', {n: form.at, text: f.text}); }  // the closing pinch had deleted these
+  if (!typing && was && r && form?.words) {  // one try is one label, right or wrong: the next word comes at once
+    boardNote('typed', {n: form.at, read: r.read || '', text: r.read || ''});
+    if (r.read) { f.text = r.read; f.done = true; if (r.read.trim() !== f.target) form.misses++; form.at = -1; if (form.fields.every(x => x.done)) wordsEnd(); }
+  }
+  else if (!typing && was && r?.read && form.board) { f.text = (f.text + ' ' + r.read).trim(); boardNote('typed', {n: form.at, read: r.read, text: f.text}); boardCheck(form.at); }
+  else if (!typing && was && r?.read) {
     f.text = (f.text + ' ' + r.read).trim();
+    form.last = form.at;
     if (form === mine && form.fields[form.at] === f && form.at < form.fields.length - 1) form.at++;  // the next pinch types into the next field
   }
   if (form === mine) formDraw();
 }
-async function formPick(i) {
+async function formPick(i, why = 'click') {
   if (!form?.fields[i] || (form.typing && form.at === i)) return;
+  // a pinch (enter or switch) can only come from hands in view: with none seen for 300 ms it is the tracker guessing, which bounced into typing and straight back
+  if (why !== 'click' && performance.now() - (form.handsAt || 0) > 300) return;
   if (form.typing) await formMode(false, 'other field');
   if (!form) return;
   form.at = i; form.note = '';
-  await formMode(true);
+  await formMode(true, why);
 }
 function formStep(r) {
   if (!form) return;
-  if (r.did) { if (form.did != null && r.did[0] !== form.did && r.did[1] === 'enter' && !form.typing) formPick(form.at); form.did = r.did[0]; }  // Enter pinch: type
+  if (r.hands) form.handsAt = performance.now();
+  if (r.did) { if (form.did != null && r.did[0] !== form.did && r.did[1] === 'enter' && !form.typing) formPick(form.at, 'enter'); form.did = r.did[0]; }  // Enter pinch: type
   if (r.switch) {  // both middle fingers pinched: the other mode. The mode it was made in must match, or a late answer would undo it
     const fresh = form.sw != null && r.switch[0] !== form.sw; form.sw = r.switch[0];
     if (fresh && r.switch[1] === 'typing' && form.typing) { form.note = 'Pinch: back to mouse'; formMode(false, 'pinch'); return; }
-    if (fresh && r.switch[1] === 'mouse' && !form.typing) { formPick(form.at); return; }
+    if (fresh && r.switch[1] === 'mouse' && !form.typing) { formPick(form.at, 'switch'); return; }
   }
   if (!form.typing && r.allowed === false) { $('status').textContent = 'macOS is blocking the mouse. Start the app from your own terminal, or allow that terminal in System Settings > Privacy & Security > Accessibility'; return; }
-  if (!form.typing) { $('status').textContent = `MOUSE: click a field or pinch both middles to type   ·   ${form.note}`; return; }
+  if (!form.typing) { $('status').textContent = r.hands ? '' : 'Cannot see both hands'; return; }
   if (r.hands) form.seen = performance.now();
   else if (performance.now() - form.seen > 1000) { form.note = 'Hands off: back to mouse'; formMode(false, 'hands off'); return; }
   if ((('landing' in r) || 'text' in r) && form.landing !== !!r.landing) { form.landing = !!r.landing; formDraw(); }
+  if (r.erased != null) {  // both index fingers or both pinkies pinched: the app deletes what it typed; past that, the text that was here before
+    if (form.erased != null && r.erased > form.erased) { const f = form.fields[form.at], n = form.erased - r.erased; form.cut = (f.text.slice(n) + (form.cut || '')).slice(0, 200); f.text = f.text.slice(0, n); if (form.board) boardNote('backspace', {n: form.at, text: f.text}); }
+    form.erased = r.erased;
+  }
   const live = $('fl' + form.at), now = [form.fields[form.at].text, (r.text || '') + (r.maybe || '')].filter(Boolean).join(' ');
   if (live) live.textContent = now;
-  $('status').textContent = !r.hands ? 'Cannot see both hands' : form.landing ? 'Let go and rest your fingers for a moment' : 'Typing. Pinch both middles when done (hands off 1 s or Esc also work)';
+  $('status').textContent = !r.hands ? 'Cannot see both hands' : '';
+}
+function formBack() {  // backspace in mouse mode: the field just typed into, since typing moves on to the next one
+  if (!form || form.typing) return;
+  if (!form.fields[form.at].text && form.last != null) form.at = form.last;
+  const f = form.fields[form.at]; f.text = f.text.slice(0, -1); formDraw();
 }
 function formDraw() {
+  if (form.board) return boardDraw();
   sessionStorage.form = JSON.stringify({text: form.fields.map(f => f.text), at: form.at});
   const label = form.fields[form.at].label, p = $('prompt');
-  p.textContent = !form.typing ? `MOUSE · next: ${label}` : form.landing ? `WAIT · hands still · ${label}` : `GO · type: ${label}`;
+  p.textContent = '';  // no instructions over the form: the person fills it in their own way
   p.style.color = !form.typing ? '' : form.landing ? '#c43d00' : '#0a7d33';
   const esc = t => t.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   $('form').innerHTML = '<div style="border:2px solid #d5d7da;border-radius:10px;padding:16px 22px"><h2 style="margin-top:0">Job application (practice)</h2>' + form.fields.map((f, i) => {
@@ -768,13 +849,131 @@ function formDraw() {
 }
 document.addEventListener('mousedown', e => post('/dlog', {m: `mousedown on ${e.target.tagName}#${e.target.id} data-f=${e.target.closest('[data-f]')?.dataset.f} mode=${mode} typing=${form?.typing}`}).catch(() => {}), true);  // temporary
 $('form').addEventListener('mousedown', e => {
+  if (form?.board) return boardDown(e);
   const wipe = e.target.closest('[data-clear]');
   if (wipe && form) { if (!form.typing) { form.at = +wipe.dataset.clear; form.fields[form.at].text = ''; formDraw(); } return; }
   const el = e.target.closest('[data-f]'); if (el) formPick(+el.dataset.f);
 });  // mousedown: a pinch click jitters, so 'click' may never fire
+
+// Sticky board: typing, the pointer and leader keys in one round. 8 notes in any order:
+//   TYPE w  click it, pinch both middles, type w          FIX  delete the wrong word (both index fingers, or both pinkies), type the right one
+//   SORT    drag it into the bin of its colour
+// Every round is recorded with its notes and every step (data_gestures/board/), so each typed word, key and drag is labelled.
+let boardOn = false;
+const BOARD_WORDS = ['lamp', 'coffee', 'river', 'window', 'garden', 'pencil', 'ticket', 'orange', 'button', 'planet', 'summer', 'bridge', 'basket', 'yellow', 'market', 'doctor', 'kitchen', 'monkey', 'silver', 'travel', 'paper', 'chair', 'music', 'phone', 'table', 'water', 'light', 'house', 'money', 'green'];
+const BOARD_COLORS = [['#f2c94c', 'yellow'], ['#6fcf97', 'green'], ['#56ccf2', 'blue']];
+function boardTypo(w) {  // one extra or swapped letter, never the word itself
+  const i = 1 + Math.floor(Math.random() * (w.length - 2));
+  return Math.random() < 0.5 ? w.slice(0, i) + w[i] + w.slice(i) : w.slice(0, i - 1) + w[i] + w[i - 1] + w.slice(i + 1);
+}
+function boardStart() {
+  const words = [...BOARD_WORDS].sort(() => Math.random() - 0.5), kinds = ['type', 'type', 'type', 'fix', 'fix', 'fix', 'sort', 'sort'].sort(() => Math.random() - 0.5);
+  const fields = kinds.map((kind, i) => {
+    const target = words[i], c = BOARD_COLORS[i % 3];
+    return {kind, target: kind === 'sort' ? c[1] : target, text: kind === 'fix' ? boardTypo(target) : '', label: kind, color: kind === 'sort' ? c[0] : '#fffbe6', done: false,
+            x: 4 + (i % 4) * 19, y: 4 + Math.floor(i / 4) * 34};
+  });
+  form = {board: true, fields, at: -1, typing: false, landing: false, note: '', began: null, misses: 0, events: [], drag: null};
+  boardNote('start', {what: 'board', notes: fields.map(f => ({kind: f.kind, target: f.target, text: f.text}))});
+  post('/aim-start').catch(() => {});
+  boardDraw();
+}
+// Single words: one note at a time, somewhere else each time: click it, type the word, both middles. Saved like a board round
+// (start says what: 'words'), so every try is a word typed after a real landing with its label. None of these words is on the board, which stays a test.
+const RECORD_WORDS = ['voice', 'pick', 'double', 'young', 'world', 'asked', 'level', 'hotel', 'drive', 'help', 'rules', 'local', 'safe', 'truck', 'finger', 'golf', 'walking', 'likely', 'pull', 'idea', 'yards', 'huge', 'allow', 'flower', 'wife', 'dinner', 'risk', 'bags', 'knife', 'folks', 'often', 'visit', 'keep', 'careful', 'easy', 'airport', 'clock', 'weekly', 'know', 'glass', 'usual', 'bulk', 'normal', 'quick', 'jump', 'fuel', 'moment', 'taken', 'plug', 'offer', 'useful', 'large', 'school', 'talk', 'daily', 'office', 'gulf', 'weather', 'effect', 'listen', 'player', 'forget', 'upon', 'family', 'milk', 'jeans', 'neck', 'just', 'desk', 'along', 'skills', 'lunch'];
+function wordsStart() {
+  const count = JSON.parse(localStorage.wordsDone || '{}');
+  const words = [...RECORD_WORDS].sort(() => Math.random() - 0.5).sort((a, b) => (count[a] || 0) - (count[b] || 0)).slice(0, 12);
+  const fields = words.map(target => ({kind: 'type', target, text: '', label: 'type', color: '#fffbe6', done: false, x: 4 + Math.random() * 74, y: 8 + Math.random() * 62}));
+  form = {board: true, words: true, fields, at: -1, typing: false, landing: false, note: '', began: null, misses: 0, events: [], drag: null};
+  boardNote('start', {what: 'words', notes: fields.map(f => ({kind: f.kind, target: f.target, text: ''}))});
+  boardDraw();
+}
+function wordsEnd() {
+  const count = JSON.parse(localStorage.wordsDone || '{}');
+  for (const f of form.fields) count[f.target] = (count[f.target] || 0) + 1;
+  localStorage.wordsDone = JSON.stringify(count);
+  form.result = {right: form.fields.length - form.misses}; boardNote('end', form.result); form.events = null;
+}
+function boardNote(kind, more = {}) {
+  if (!form?.events) return;
+  const event = {kind, wall: Date.now(), ...more};
+  form.events.push(event);
+  post('/board-note', {}, JSON.stringify({round: form.events[0].wall, ...event})).catch(() => {});
+}
+function boardCheck(i) {
+  const f = form.fields[i]; if (!f || f.done) return;
+  if (f.kind !== 'sort' && f.text.trim() === f.target) { f.done = true; boardNote('done', {n: i}); }
+  else if (f.kind !== 'sort' && f.text.trim()) { form.misses++; boardNote('wrong', {n: i, text: f.text}); }
+  if (form.fields.every(x => x.done)) boardEnd();
+  boardDraw();
+}
+async function boardEnd() {
+  const secs = (Date.now() - (form.began || Date.now())) / 1e3, best = JSON.parse(localStorage.boardBest || 'null');
+  form.result = {secs, misses: form.misses}; boardNote('end', form.result);
+  if (!best || secs < best.secs) localStorage.boardBest = JSON.stringify(form.result);
+  form.best = best; const events = form.events; form.events = null;
+  post('/aim-end', {keep: 1}, JSON.stringify(events)).catch(() => {});
+}
+function boardBack() {
+  const f = form.fields[form.at];
+  if (!f || f.done || f.kind === 'sort' || form.typing) return;
+  form.began = form.began || Date.now();
+  f.text = f.text.slice(0, -1); boardNote('backspace', {n: form.at, text: f.text}); boardDraw();
+}
+function boardDown(e) {
+  if (form.result) { form.words ? wordsStart() : boardStart(); return; }  // after a round, any click starts the next
+  const el = e.target.closest('[data-n]'); if (!el || form.typing) return;
+  const i = +el.dataset.n, f = form.fields[i]; if (f.done) return;
+  form.began = form.began || Date.now();
+  if (f.kind === 'sort') {
+    const b = $('form').getBoundingClientRect();
+    form.drag = {i, dx: e.clientX - (b.left + f.x / 100 * b.width), dy: e.clientY - (b.top + f.y / 100 * 600), x0: f.x, y0: f.y};
+    boardNote('press', {n: i}); return;
+  }
+  // a click types into the note, like a form field; both pinkies delete there too, so a wrong word needs no mode of its own
+  boardNote('select', {n: i, type: 1}); formPick(i, 'click');
+}
+document.addEventListener('mousemove', e => {
+  const d = form?.drag; if (!d) return;
+  const b = $('form').getBoundingClientRect(), f = form.fields[d.i];
+  f.x = Math.max(0, Math.min(90, (e.clientX - d.dx - b.left) / b.width * 100)); f.y = Math.max(0, Math.min(95, (e.clientY - d.dy - b.top) / 600 * 100));
+  if (!d.moved) { d.moved = true; boardNote('drag', {n: d.i}); }
+  const n = $('bn' + d.i); if (n) { n.style.left = f.x + '%'; n.style.top = f.y * 6 + 'px'; }
+});
+document.addEventListener('mouseup', e => {
+  const d = form?.drag; if (!d) return; form.drag = null;
+  const f = form.fields[d.i], bin = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.dataset?.bin);
+  const ok = bin && bin.dataset.bin === f.target;
+  boardNote('drop', {n: d.i, bin: bin?.dataset.bin || null, hit: ok ? 1 : 0, moved: d.moved ? 1 : 0});
+  if (ok) { f.done = true; boardNote('done', {n: d.i}); if (form.fields.every(x => x.done)) boardEnd(); }
+  else { if (d.moved) form.misses++; f.x = d.x0; f.y = d.y0; }
+  boardDraw();
+});
+function boardDraw() {
+  $('prompt').textContent = '';
+  const esc = t => t.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  const left = form.fields.filter(f => !f.done).length;
+  let html = `<div style="position:relative;height:600px;border:2px solid #d5d7da;border-radius:10px;background:#fafafa;overflow:hidden">`;
+  html += `<div style="position:absolute;right:14px;top:10px;font:16px ui-monospace,Menlo,monospace;color:#5c6066">${left} left${form.words ? '' : ` · ${form.misses} misses`}</div>`;
+  if (!form.words) BOARD_COLORS.forEach(([c, name], k) => { html += `<div data-bin="${name}" style="position:absolute;left:${4 + k * 32}%;bottom:12px;width:28%;height:110px;border:3px dashed ${c};border-radius:12px;background:${c}22"></div>`; });
+  form.fields.forEach((f, i) => {
+    if (f.done || (form.words && i !== form.fields.findIndex(x => !x.done))) return;
+    const on = i === form.at, edge = on ? (form.typing ? (form.landing ? '#c43d00' : '#0a7d33') : '#1f5fa8') : '#c9c9c9';
+    const head = f.kind === 'type' ? `type: ${esc(f.target)}` : f.kind === 'fix' ? `fix: ${esc(f.target)}` : 'sort';
+    html += `<div id="bn${i}" data-n="${i}" style="position:absolute;left:${f.x}%;top:${f.y * 6}px;width:17%;min-height:120px;padding:10px;box-sizing:border-box;background:${f.color};border:3px solid ${edge};border-radius:6px;box-shadow:0 2px 6px #0002;cursor:pointer;font:18px ui-monospace,Menlo,monospace">`
+          + `<div style="color:#5c6066;font-size:15px">${head}</div><div id="fl${i}" style="margin-top:10px;font-size:22px;min-height:1.4em">${esc(f.text)}</div></div>`;
+  });
+  if (form.result) {
+    const b = form.best;
+    html += `<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font:28px ui-monospace,Menlo,monospace">`
+          + `<div>${form.words ? `${form.result.right} of ${form.fields.length} right` : `${form.result.secs.toFixed(1)} s · ${form.result.misses} misses`}</div>${b && !form.words ? `<div style="font-size:20px;color:#5c6066;margin-top:12px">best ${b.secs.toFixed(1)} s</div>` : ''}<div style="font-size:20px;color:#5c6066;margin-top:12px">click for the next ${form.words ? '12 words' : 'board'}</div></div>`;
+  }
+  $('form').innerHTML = html + '</div>';
+}
 let takes = 0;
 // Every page has its own address (#form, #move ...): a refresh, a bookmark and the browser's back button all land on it.
-const ROUTES = [['live', 'live'], ['practice', 'practice'], ['taps', 'practice', true], ['web', 'web'], ['mouse', 'mouse'], ['game', 'game'], ['binds', 'binds'], ['aim', 'aim'], ['calibrate', 'calib'],
+const ROUTES = [['live', 'live'], ['practice', 'practice'], ['taps', 'practice', true], ['web', 'web'], ['mouse', 'mouse'], ['mac', 'mac'], ['game', 'game'], ['binds', 'binds'], ['aim', 'aim'], ['calibrate', 'calib'],
   ['form', 'form'], ['coach', 'coach'], ['move', 'flow'], ['record', 'record'], ['fingers', 'record', false, true], ['leaders', 'record', false, false, true]].map(([name, m, d = false, w = false, l = false]) => [name, m, d, w, l]);
 let here = '';
 function route(name) {
@@ -792,8 +991,8 @@ async function go(m, d = false, weak = false, leaders = false) {
   try { await camera(); } catch (e) { $('status').textContent = 'Could not start: ' + e.message; return; }
   mode = m; drill = d; cmds = []; route(ROUTES.find(x => x[1] === m && x[2] === d && x[3] === weak && x[4] === leaders)?.[0] ?? ''); $('bWeb').classList.toggle('on', m === 'web'); $('bDrill').classList.toggle('on', d); $('bLive').classList.toggle('on', m === 'live'); $('bPractice').classList.toggle('on', m === 'practice' && !d);
   said = ''; again = false;
-  await post('/mouse', {on: ['mouse', 'record', 'binds', 'aim', 'calib', 'form', 'flow'].includes(m) ? 1 : 0, pretend: ['record', 'calib'].includes(m) ? 1 : 0}).catch(() => {});
-  $('bBinds').classList.toggle('on', m === 'binds');
+  await post('/mouse', {desk: m === 'mac' ? 1 : 0, on: ['mouse', 'mac', 'record', 'binds', 'aim', 'calib', 'form', 'flow'].includes(m) ? 1 : 0, pretend: ['record', 'calib'].includes(m) ? 1 : 0}).catch(e => { if (m === 'mac') setTimeout(() => { off(); $('status').textContent = 'The Mac helper is not built: run  make mac  in the terminal, then try again'; }); });
+  $('bDesk').classList.toggle('on', m === 'mac'); $('bBinds').classList.toggle('on', m === 'binds');
   if (m !== 'form') { form = null; $('form').hidden = true; $('bForm').classList.remove('on'); }  // left on screen, a click on a field paused the mouse
   $('flow').hidden = m !== 'flow'; $('bFlow').classList.toggle('on', m === 'flow'); flow = null;
   $('coach').hidden = m !== 'coach'; document.body.classList.toggle('coach', m === 'coach'); $('bCoach').classList.toggle('on', m === 'coach'); coach = null;
@@ -809,7 +1008,8 @@ async function go(m, d = false, weak = false, leaders = false) {
   if (m === 'game') { hitDone = 0; for (const id of ['sure', 'maybe', 'guess', 'prompt']) $(id).textContent = ''; $('status').textContent = 'Starting the game...';
     return post('/game').catch(e => { $('status').textContent = /404/.test(e.message) ? 'The app is older than this page. In the terminal: Ctrl+C, then sh live/run.sh, then reload' : 'Could not start the game: ' + e.message; }); }
   $('bMouse').classList.toggle('on', m === 'mouse');
-  if (m === 'mouse' || m === 'record') { for (const id of ['sure', 'maybe', 'guess']) $(id).textContent = ''; if (m === 'record') record(takes).catch(e => { $('status').textContent = 'Recording stopped: ' + e.message; }); return; }
+  if (m === 'mac') $('prompt').textContent = 'Go to any app and click a text field. Both MIDDLE pinches: start typing, and again to stop. Hands away 1 s also stops. It never presses Enter.';
+  if (m === 'mouse' || m === 'mac' || m === 'record') { for (const id of ['sure', 'maybe', 'guess']) $(id).textContent = ''; if (m === 'record') record(takes).catch(e => { $('status').textContent = 'Recording stopped: ' + e.message; }); return; }
   if (m === 'web') { $('prompt').textContent = ''; tell({hello: 1}); return post('/nav', {mode: 'move'}); }
   await post('/nav', {mode: 'off'}).catch(() => {});  // an engine started before web mode existed has no /nav
   $('form').hidden = m !== 'form'; $('bForm').classList.toggle('on', m === 'form');
@@ -828,30 +1028,32 @@ async function next() {
 }
 function off() {
   if (flow) flowSave(false);
-  if (['mouse', 'record', 'game', 'binds', 'aim', 'calib', 'form', 'coach', 'flow'].includes(mode)) post('/mouse', {on: 0});
+  if (['mouse', 'mac', 'record', 'game', 'binds', 'aim', 'calib', 'form', 'coach', 'flow'].includes(mode)) post('/mouse', {on: 0});
   $('flow').hidden = true; flow = null;
   $('field').hidden = true; $('sandbox').hidden = true; $('aim').hidden = true; $('calib').hidden = true; cal = null; $('form').hidden = true; form = null; $('coach').hidden = true; document.body.classList.remove('coach'); coach = null; if (aim?.film) aimSave(false); aim = null; document.body.classList.remove('game');
   route(''); run++; mode = 'off'; stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null; $('pose').hidden = true; document.body.classList.remove('rec'); g.clearRect(0, 0, 640, 360);
-  for (const b of ['bLive', 'bPractice', 'bWeb', 'bDrill', 'bMouse', 'bGest', 'bGame', 'bBinds', 'bAim', 'bCalib', 'bForm', 'bCoach', 'bFlow']) $(b).className = ''; $('status').textContent = 'Camera off';
+  for (const b of ['bLive', 'bPractice', 'bWeb', 'bDrill', 'bMouse', 'bGest', 'bGame', 'bBinds', 'bAim', 'bCalib', 'bForm', 'bCoach', 'bFlow', 'bDesk']) $(b).className = ''; $('status').textContent = 'Camera off';
 }
 async function learn() { await post('/learn'); go('live'); }
 $('bLive').onclick = () => go('live'); $('bPractice').onclick = () => go('practice');
-$('bGest').onclick = () => go('record'); $('bGame').onclick = () => go('game'); $('bBinds').onclick = () => go('binds'); $('bAim').onclick = () => go('aim'); $('bCalib').onclick = () => go('calib'); $('bForm').onclick = () => go('form'); $('bTable').onclick = () => { $('table').hidden = !$('table').hidden; $('bTable').classList.toggle('on', !$('table').hidden); if (!$('table').hidden) loadTable(); }; $('bMouse').onclick = () => go('mouse'); $('bWeb').onclick = () => go('web'); $('bDrill').onclick = () => go('practice', true);
-$('bCoach').onclick = () => go('coach'); $('bFlow').onclick = () => go('flow');
+$('bGest').onclick = () => go('record'); $('bGame').onclick = () => go('game'); $('bBinds').onclick = () => go('binds'); $('bAim').onclick = () => go('aim'); $('bCalib').onclick = () => go('calib'); $('bForm').onclick = () => { boardOn = false; go('form'); }; $('bBoard').onclick = () => { boardOn = true; mode === 'form' ? formStart() : go('form'); }; $('bWords').onclick = () => { boardOn = 'words'; mode === 'form' ? formStart() : go('form'); }; $('bTable').onclick = () => { $('table').hidden = !$('table').hidden; $('bTable').classList.toggle('on', !$('table').hidden); if (!$('table').hidden) loadTable(); }; $('bMouse').onclick = () => go('mouse'); $('bDesk').onclick = () => go('mac'); $('bWeb').onclick = () => go('web'); $('bDrill').onclick = () => go('practice', true);
+$('bRace').onclick = () => { location.href = '/race'; }; $('bCoach').onclick = () => go('coach'); $('bFlow').onclick = () => go('flow');
 $('bLead').onclick = () => go('record', false, false, true);
 $('bLearn').onclick = learn; $('bClear').onclick = () => post('/clear');
 document.querySelectorAll('button').forEach(b => b.addEventListener('click', () => b.blur()));
 addEventListener('keydown', e => {
+  if (mode === 'form' && !form?.board && e.key === 'Backspace' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); return formBack(); }
   if (e.metaKey || e.ctrlKey || e.repeat || mode === 'binds') return;
   if (mode === 'coach' && coach) return coachKey(e);
-  const steer = ['mouse', 'aim', 'form', 'flow'].includes(mode);  // here the pinches send real keys
+  const steer = ['mouse', 'mac', 'aim', 'form', 'flow'].includes(mode);  // here the pinches send real keys
+  if (mode === 'form' && form?.board && e.key === 'Backspace') { e.preventDefault(); return boardBack(); }
   if (steer && (e.key === 'Enter' || e.key === 'Backspace')) return;  // an Enter pinch started learning, a backspace pinch deleted the last practice sentence
   if (steer && e.key === 'Escape') {  // wait for the app's word on whether a pinch made this Escape: it turned the camera off
     e.preventDefault(); const was = mode;
     setTimeout(() => { if (mode === was && performance.now() - keyed.at > 700) form?.typing ? formMode(false) : off(); }, 250); return;
   }
   if (mode === 'form') return;  // the pinches send real keys (Enter = insert): never let them leave the form or start learning  // editing answers: letters are letters  // in the drill the pinches send real keys: let them do their real job here
-  const act = {l: () => go('live'), p: () => go('practice'), w: () => go('web'), m: () => go('mouse'), r: () => go('record'), f: () => go('record', false, true), t: () => go('game'), b: () => go('binds'), a: () => go('aim'), k: () => go('calib'), v: () => go('flow'), j: () => go('form'), e: () => go('record', false, false, true), o: () => go('coach'), '?': () => $('bTable').onclick(), x: () => { if (mode === 'flow') post('/steer-clear').then(() => { flow.says = 'Pointer correction cleared'; }); if (mode === 'calib') post('/calib-clear').then(() => { $('prompt').textContent = 'Calibration cleared: back to the fixed up-down boost'; }); }, d: () => go('practice', true), Enter: learn, c: () => post('/clear'), ' ': () => { if (mode === 'record') paused = !paused; else if (mode === 'game') post('/skip-target'); else post('/finish'); },
+  const act = {l: () => go('live'), p: () => go('practice'), w: () => go('web'), m: () => go('mouse'), r: () => go('record'), f: () => go('record', false, true), t: () => go('game'), b: () => go('binds'), a: () => go('aim'), k: () => go('calib'), v: () => go('flow'), j: () => go('form'), e: () => go('record', false, false, true), o: () => go('coach'), '?': () => $('bTable').onclick(), x: () => { if (mode === 'flow') post('/steer-clear').then(() => { flow.says = 'Pointer correction cleared'; }); if (mode === 'calib') post('/calib-clear').then(() => { $('prompt').textContent = 'Calibration cleared: back to the fixed up-down boost'; }); }, z: async () => { if (mode !== 'aim' || !aim) return; if (aim.stage === 'play') { const saved = aimSave(false); aim.stage = 'switching'; await saved; } aimDrag = !aimDrag; if (mode === 'aim') aimStart(); }, n: async () => { if (mode === 'aim' && aim) return aimFlip(); if (mode !== 'flow' || !flow?.events) return; const f = flow, saved = flowSave(false); f.sprint = []; await saved; const r = await post('/feel').then(x => x.json ? x.json() : x); if (flow !== f) return; f.says = `Feel: ${r.feel === 'whole' ? 'WHOLE HAND' : r.feel.toUpperCase()} (n switches). Sprint starts over`; flowRecord(); flowDraw(); }, d: () => go('practice', true), Enter: learn, c: () => post('/clear'), ' ': () => { if (mode === 'record') paused = !paused; else if (mode === 'game') post('/skip-target'); else post('/finish'); },
     Backspace: async () => { if (mode !== 'record') return post('/undo'); if ((await post('/gesture-undo')).dropped) dropped = true; }, Escape: () => form?.typing ? formMode(false) : off(), g: () => { $('guess').hidden = !$('guess').hidden; }}[e.key];
   if (act) { e.preventDefault(); act(); }
 });

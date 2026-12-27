@@ -1,0 +1,8 @@
+[package]
+name = "couchtype-mac"
+version = "0.1.0"
+edition = "2021"
+description = "Types into the focused field of any Mac app"
+
+[lints.rust]
+non_upper_case_globals = "allow"

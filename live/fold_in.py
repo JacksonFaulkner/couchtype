@@ -9,6 +9,7 @@ Old nets are kept as model.<time>.pt next to the new ones.
 """
 import argparse
 import glob
+import json
 import shutil
 import time
 from pathlib import Path
@@ -28,6 +29,8 @@ def sittings():
     out = {}
     for f in sorted(glob.glob(str(LIVE / "*" / "[0-9]*.npz"))):
         with np.load(f, allow_pickle=False) as d:
+            if "read" in d.files and len(str(d["read"]).split()) > len(str(d["text"]).split()) + 1:
+                continue  # read far longer than the prompt: words were retyped inside the clip, so the label does not match the hands
             out.setdefault(Path(f).parent.name, []).append(dict(x=d["x"], text=str(d["text"]), session="live-" + Path(f).parent.name))
     return out
 
@@ -59,7 +62,8 @@ def main():
     print(f"cold on {newest}: {w / n:.1%} letters wrong ({n} letters) <- the honest number for a new day")
     if a.dry_run:
         return
-    fresh = sum(new.values(), [])
+    test = set(json.loads((HERE.parent / "words" / "sentences_test.json").read_text())["sentences"]) if (HERE.parent / "words" / "sentences_test.json").exists() else set()
+    fresh = [c for c in sum(new.values(), []) if c["text"] not in test]  # held-out test sentences stay unseen
     stamp = time.strftime("%Y%m%d%H%M%S")
     for base in bases:
         t = time.time()

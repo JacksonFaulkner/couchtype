@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tracker speed test</title>
+<style>
+body{margin:0;padding:16px;font:16px/1.45 ui-monospace,Menlo,monospace;color:#1d1f21;background:#fff;max-width:760px}
+h1{font-size:22px;margin:0 0 6px;color:#8a5a00}p{margin:8px 0;color:#5c6066}
+button{font:inherit;font-size:20px;padding:14px 26px;border:0;border-radius:8px;background:#1d1f21;color:#fff}button:disabled{opacity:.4}
+#say{font-size:18px;color:#8a5a00;min-height:3em;margin:12px 0}
+#cam{position:relative;transform:scaleX(-1);background:#e3e4e6;border-radius:8px;overflow:hidden}#cam video{width:100%;display:block}#cam canvas{position:absolute;inset:0;width:100%;height:100%}
+#fps{font-size:44px;margin:8px 0}table{border-collapse:collapse;width:100%;margin-top:10px}td,th{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid #d5d7da;font-weight:normal}th{color:#5c6066}
+</style></head><body>
+<h1>tracker speed test</h1>
+<p>Prop the device up so its front camera sees both hands on a table. Video stays on this device. Only timings and the browser's name are sent back.</p>
+<button id="go">start</button><div id="say"></div>
+<div id="cam"><video id="v" playsinline muted></video><canvas id="dots"></canvas></div>
+<div id="fps"></div><table id="t"><tr><th>test</th><th>ms each</th><th>slow 5%</th><th>fps</th></tr></table>
+<script type="module">
+import {FilesetResolver, HandLandmarker} from './lib/vision_bundle.mjs';
+// A phone gets MediaPipe alone: iPhone Safari killed the page when several models were loaded (2026-12-26). There our net took 78 ms
+// on the graphics chip and 425 ms on the CPU. ?all runs everything anyway.
+const phone = matchMedia('(pointer: coarse)').matches && !location.search.includes('all');
+const ort = phone ? null : await import('./lib/ort.webgpu.bundle.min.mjs');
+const $ = id => document.getElementById(id), v = $('v'), say = t => { $('say').textContent = t; }, sleep = ms => new Promise(r => setTimeout(r, ms));
+const at = (a, q) => a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * q))] : NaN, median = a => at(a, .5);
+const about = {ua: navigator.userAgent, cores: navigator.hardwareConcurrency, isolated: crossOriginIsolated}, rows = {};
+const report = () => fetch('/result', {method: 'POST', body: JSON.stringify({about, rows})}).catch(() => {});
+function row(name, ms, fps) {
+  const r = rows[name] = {ms: +median(ms).toFixed(1), slow: +at(ms, .95).toFixed(1), n: ms.length, ...(fps ? {fps: +fps.toFixed(1)} : {})};
+  let tr = document.getElementById('r-' + name); if (!tr) { tr = $('t').insertRow(); tr.id = 'r-' + name; }
+  tr.innerHTML = ''; for (const x of [name, r.ms, r.slow, r.fps ?? '']) tr.insertCell().textContent = x;
+}
+const failed = (name, e) => { rows[name] = {error: String(e?.message ?? e).slice(0, 300)}; const tr = $('t').insertRow(); tr.insertCell().textContent = name; const c = tr.insertCell(); c.colSpan = 3; c.textContent = 'failed: ' + rows[name].error; };
+
+if (ort) {
+  ort.env.wasm.wasmPaths = new URL('./lib/', location.href).href;
+  ort.env.wasm.numThreads = crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  ort.env.logLevel = 'error';
+}
+async function gpu() {
+  const a = await navigator.gpu?.requestAdapter({powerPreference: 'high-performance'}).catch(() => null);
+  about.gpu = a ? `${a.info?.vendor ?? ''} ${a.info?.architecture ?? ''}`.trim() || 'yes' : 'none'; about.f16 = !!a?.features.has('shader-f16');
+  return a;
+}
+const X = new Float32Array(2 * 3 * 256 * 256);
+const load = (where, half) => ort.InferenceSession.create(half ? 'model_fp16.onnx' : 'model.onnx', {executionProviders: [where], ...(half ? {} : {freeDimensionOverrides: {batch: 2}})});
+async function run(s) { const o = await s.run({input: new ort.Tensor('float32', X, [2, 3, 256, 256])}); return [await o.simcc_x.getData(), await o.simcc_y.getData()]; }
+async function alone(s, name, n) {  // the net by itself, no camera
+  for (let i = 0; i < 3; i++) await run(s);
+  const ms = []; for (let i = 0; i < n; i++) { const t = performance.now(); await run(s); ms.push(performance.now() - t); }
+  row(name, ms);
+}
+
+// Port of live/live_tracker.py with cut='straight': hand 0 is the typist's left hand, on the right of the picture.
+const MIRROR = [0, 17, 18, 19, 20, 13, 14, 15, 16, 9, 10, 11, 12, 5, 6, 7, 8, 1, 2, 3, 4], MEAN = [123.675, 116.28, 103.53], STD = [58.395, 57.12, 57.375];
+const crop = new OffscreenCanvas(512, 256).getContext('2d', {willReadFrequently: true});
+let search = null, k = null;
+const fresh = () => { k = {hands: null, sizes: [], asked: -1e9, bad: 0}; };
+function find(W, H, t) {
+  k.asked = t;
+  const hs = search.detect(v).landmarks.map(h => h.map(p => [p.x * W, p.y * H]));
+  const mid = h => h.reduce((s, p) => s + p[0], 0) / 21; hs.sort((a, b) => mid(b) - mid(a));
+  if (hs.length !== 2 || mid(hs[0]) - mid(hs[1]) < .1 * W) return;
+  const got = hs.map((h, i) => { const xs = h.map(p => p[0]), ys = h.map(p => p[1]), a = [Math.min(...xs), Math.min(...ys)], b = [Math.max(...xs), Math.max(...ys)];
+    return {c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], size: Math.max(b[0] - a[0], b[1] - a[1]) * 1.1, inner: i ? Math.max(h[6][0], h[18][0]) : Math.min(h[6][0], h[18][0])}; });
+  if (!k.hands) { k.hands = got.map(g => ({c: g.c, inner: g.inner})); k.bad = 0; }
+  k.hands.forEach((h, i) => { if (Math.hypot(h.c[0] - got[i].c[0], h.c[1] - got[i].c[1]) > .35 * got[i].size) h.c = got[i].c; });
+  k.sizes = [...k.sizes, got.map(g => g.size)].slice(-9);
+  k.hands.forEach((h, i) => { h.size = median(k.sizes.map(s => s[i])); });
+}
+function peak(s, o) {
+  let m = 0; for (let i = 1; i < 512; i++) if (s[o + i] > s[o + m]) m = i;
+  let a = 0, b = 0; for (let i = m - 6; i <= m + 6; i++) { const j = Math.min(511, Math.max(0, i)), w = Math.max(0, s[o + j]) ** 2 + 1e-12; a += w * j; b += w; }
+  return [a / b / 2, s[o + m]];
+}
+async function track(s, t) {
+  const W = v.videoWidth, H = v.videoHeight;
+  if (t - k.asked >= (!k.hands ? 0 : k.sizes.length < 9 ? 200 : 3000)) { const a = performance.now(); find(W, H, t); k.searched = performance.now() - a; }
+  if (!k.hands) return null;
+  const cut = (k.hands[0].inner + k.hands[1].inner) / 2, put = [];
+  crop.setTransform(1, 0, 0, 1, 0, 0); crop.fillStyle = 'rgb(110,110,110)'; crop.fillRect(0, 0, 512, 256);
+  k.hands.forEach((h, i) => {
+    const z = 256 / (h.size * 1.3), dx = 256 * i + 128 - h.c[0] * z, dy = 128 - h.c[1] * z;
+    crop.save(); crop.beginPath(); crop.rect(256 * i, 0, 256, 256); crop.clip(); crop.setTransform(z, 0, 0, z, dx, dy); crop.drawImage(v, 0, 0, W, H);
+    i ? crop.fillRect(cut, 0, W, H) : crop.fillRect(0, 0, cut, H); crop.restore(); put.push([z, dx - 256 * i, dy]);
+  });
+  const px = crop.getImageData(0, 0, 512, 256).data;
+  for (let i = 0; i < 2; i++) for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) for (let c = 0; c < 3; c++)
+    X[((i * 3 + c) * 256 + y) * 256 + x] = (px[(y * 512 + i * 256 + x) * 4 + c] - MEAN[c]) / STD[c];
+  const [sx, sy] = await run(s);
+  let ok = true;
+  const out = k.hands.map((h, i) => {
+    let p = [], conf = []; for (let j = 0; j < 21; j++) { const [x, a] = peak(sx, (i * 21 + j) * 512), [y, b] = peak(sy, (i * 21 + j) * 512); p.push([(x - put[i][1]) / put[i][0], (y - put[i][2]) / put[i][0]]); conf.push(Math.min(a, b) / .6); }
+    const order = [0, 1, 2, 3, 4].reduce((s, f) => s + (f - 2) * [1, 2, 3, 4].reduce((q, j) => q + p[4 * f + j][0], 0), 0);
+    if (order * (i ? -1 : 1) < 0) p = MIRROR.map(j => p[j]);
+    const xs = p.map(q => q[0]), ys = p.map(q => q[1]), a = [Math.min(...xs), Math.min(...ys)], b = [Math.max(...xs), Math.max(...ys)], reach = Math.max(b[0] - a[0], b[1] - a[1]) / h.size;
+    if (median(conf) > .25 && reach > .4 && reach < 1.5) { h.c = [0, 1].map(q => h.c[q] + .25 * ((a[q] + b[q]) / 2 - h.c[q])); h.inner += .25 * (p[6][0] - h.inner); } else ok = false;
+    return p;
+  });
+  k.bad = ok && k.hands[0].c[0] - k.hands[1].c[0] > .1 * W ? 0 : k.bad + 1;
+  if (k.bad >= 8) fresh();
+  return out;
+}
+const g = $('dots').getContext('2d');
+function draw(hs) {
+  const c = g.canvas; if (c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
+  g.clearRect(0, 0, c.width, c.height);
+  for (const h of hs ?? []) h.forEach((p, i) => { g.fillStyle = i % 4 || !i ? '#ffffffcc' : ['#e0c000', '#00a000', '#d000d0', '#0070ff', '#ff5000'][i / 4 - 1]; g.beginPath(); g.arc(p[0], p[1], c.width / (i % 4 || !i ? 260 : 110), 0, 7); g.fill(); });
+}
+const next = () => new Promise(r => { v.requestVideoFrameCallback ? v.requestVideoFrameCallback((_, m) => r(m.presentedFrames)) : requestAnimationFrame(() => r(0)); setTimeout(() => r(0), 1000); });
+// Camera frames one after another through `step`; only frames with both hands count.
+async function live(name, step, seconds, ready = () => true) {
+  let ms = [], seen = 0, first = null, begun = performance.now(), shown = begun, camera = null, last;
+  while (first === null ? performance.now() - begun < 40000 : performance.now() - first < seconds * 1000) {
+    const n = await next(), t = performance.now(), hs = await step(t), end = performance.now();
+    draw(hs);
+    if (hs && ready()) { if (first === null) { first = end; camera = n; } else ms.push(end - t); last = n; }
+    if (end - shown > 500) { shown = end; const gone = first === null ? 0 : (end - first) / 1000;
+      $('fps').textContent = first === null ? 'show both hands' : `${(ms.length / gone).toFixed(0)} fps · ${median(ms.slice(-30)).toFixed(0)} ms`; if (seconds > 60 && ms.length > 60) row(name, ms.slice(-300), ms.length / gone); }
+  }
+  if (ms.length < 5) throw new Error('both hands were not seen');
+  const gone = (performance.now() - first) / 1000; row(name, ms, ms.length / gone); if (camera && last) rows[name].cameraFps = +((last - camera) / gone).toFixed(1);
+}
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    v.srcObject = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 60}}}); await v.play();
+    about.video = `${v.videoWidth}x${v.videoHeight}@${v.srcObject.getVideoTracks()[0].getSettings().frameRate ?? '?'}`;
+    navigator.wakeLock?.request('screen').catch(() => {});
+    const files = await FilesetResolver.forVisionTasks('./lib'), hand = runningMode => HandLandmarker.createFromOptions(files, {baseOptions: {modelAssetPath: 'hand_landmarker.task', delegate: 'GPU'}, runningMode, numHands: 2, minHandDetectionConfidence: .2, minHandPresenceConfidence: .2});
+    const points = m => { let t0 = 0; return async t => { const r = m.detectForVideo(v, t0 = Math.max(t0 + 1, t)); return r.landmarks.length === 2 ? r.landmarks.map(h => h.map(p => [p.x * v.videoWidth, p.y * v.videoHeight])) : null; }; };
+    if (phone) {
+      say('Downloading MediaPipe (about 12 MB)...'); const step = points(await hand('VIDEO'));
+      say('1/2  MediaPipe, live. Keep both hands in view, tap your fingers'); await live('MediaPipe, live', step, 15); await report();
+      say('Result sent. 2/2  Two minutes more, to see if it slows down as the phone warms up. You can stop any time'); await live('MediaPipe, 2 min', step, 120); await report();
+      return say('All done');
+    }
+    const adapter = await gpu(); let best = null;
+    if (adapter) try { say('1/4  Downloading our tracker (26-53 MB), graphics chip...'); const t = performance.now(); best = await load('webgpu', about.f16); about.loadMs = Math.round(performance.now() - t); await alone(best, 'net alone, graphics chip', 60); } catch (e) { failed('net alone, graphics chip', e); best = null; }
+    else failed('net alone, graphics chip', 'no WebGPU in this browser');
+    report();
+    let cpu = null; try { say('2/4  Same net on the CPU...'); cpu = await load('wasm', false); await alone(cpu, 'net alone, CPU', 12); } catch (e) { failed('net alone, CPU', e); }
+    if (best && cpu && rows['net alone, CPU'].ms < rows['net alone, graphics chip'].ms) best = cpu; else if (best) cpu?.release(); best ??= cpu;
+    report();
+    search = await hand('IMAGE');
+    const full = t => track(best, t), settled = () => k.sizes.length >= 9;
+    if (best) try { fresh(); say('3/4  Our tracker, live. Keep both hands in view, tap your fingers'); await live('our tracker, live', full, 15, settled); } catch (e) { failed('our tracker, live', e); }
+    report();
+    try { say('4/4  MediaPipe, live. Keep both hands in view'); const m = await hand('VIDEO'); await live('MediaPipe, live', points(m), 15); m.close(); } catch (e) { failed('MediaPipe, live', e); }
+    await report();
+    if (best) { say('Done, results sent. Now running our tracker for 3 minutes more, to see if it slows down as the device warms up. You can stop any time'); fresh(); await live('our tracker, 3 min', full, 180, settled); await report(); say('All done'); }
+  } catch (e) { say('Stopped: ' + (e.message ?? e)); about.error = String(e.message ?? e).slice(0, 300); report(); }
+};
+</script></body></html>

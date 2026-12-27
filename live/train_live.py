@@ -143,6 +143,8 @@ def main():
     held = set(filter(None, a.exclude_session.split(",")))
     test = [c for c in clips if c["session"] in held]
     unseen = {c["prompt"] for c in test}
+    tf = R / "words" / "sentences_test.json"
+    unseen |= set(json.loads(tf.read_text())["sentences"]) if tf.exists() else set()  # held-out test sentences: never trained on
     pool = [c for c in clips if c["session"] not in held and c["prompt"] not in unseen]
     random.Random(a.seed).shuffle(pool)
     n_in = pool[0]["x"].shape[1]

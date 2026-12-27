@@ -17,13 +17,22 @@ import time
 from live_decoder import LiveDecoder
 
 MODEL = "HuggingFaceTB/SmolLM2-135M"
+def _names():
+    import json
+    from pathlib import Path
+    f = Path(__file__).resolve().parent.parent / "words" / "names.json"
+    return json.loads(f.read_text())["words"] if f.exists() else 20000
+
+
 NGRAM, NEURAL, PER_WORD = 0.6, 0.45, 2.0
 KEEP = 50
+ALONE = 0.5  # LiveDecoder.alone, for fields that hold one word
 
 
 class Rescorer:
     def __init__(self, wait=False, beam=200):
-        self.decoder = LiveDecoder(beam=beam, commit_mass=2.0, max_open_words=999)  # never commits before the end
+        self.decoder = LiveDecoder(vocab=_names(), beam=beam, commit_mass=2.0, max_open_words=999)  # never commits before the end
+        self.single = LiveDecoder(vocab=_names(), alone=ALONE)
         self.score, self.ms = None, 0.0
         if os.environ.get("COUCH_RESCORE") == "0":
             return
@@ -79,5 +88,12 @@ class Rescorer:
             return None
         neural = self.score([k for *_, k in lines])
         best = max(range(len(lines)), key=lambda i: lines[i][0] + NGRAM * lines[i][1] + NEURAL * neural[i] + PER_WORD * len(lines[i][2].split()))
+        best = lines[best][2]
+        if len(best.split()) <= 2:  # maybe one word: both models here judge whole sentences, which a word alone is not
+            self.single.reset()
+            for logp in logps:
+                self.single.push(logp)
+            word = self.single.finish().strip()
+            best = word if word and " " not in word else best
         self.ms = 1e3 * (time.perf_counter() - t)
-        return lines[best][2]
+        return best

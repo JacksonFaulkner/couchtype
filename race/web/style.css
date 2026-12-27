@@ -1,0 +1,69 @@
+/* White on purpose: the screen lights the hands for the camera. */
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#fff;color:#1d1f21;font:16px ui-monospace,Menlo,monospace}
+.page{min-height:100vh;display:flex;flex-direction:column;padding:28px 40px;gap:20px}
+header,footer{display:flex;gap:16px;align-items:center;color:#5c6066}
+h1{font-size:22px;margin:0 16px 0 0;color:#8a5a00}
+a{color:#5c6066}
+button{font:inherit;background:#fff;color:#1d1f21;border:1px solid #9a9da2;border-radius:6px;padding:6px 14px;cursor:pointer}
+button.on{background:#1d1f21;color:#fff}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:20px;max-width:1200px;width:100%;margin:0 auto}
+.status{font-size:20px;color:#8a5a00;min-height:1.5em}
+.live{display:flex;gap:32px;font-size:32px;color:#8a5a00;min-height:1.4em}
+.words{font-size:clamp(24px,2.6vw,38px);line-height:1.7;height:5.1em;overflow:hidden;color:#74787e}
+.line{white-space:nowrap}
+.w{margin-right:.6em;border-bottom:3px solid transparent}
+.right{color:#1d1f21}
+.wrong{color:#c43d00;border-color:#c43d00}
+.skipped{color:#c43d00;opacity:.6;text-decoration:line-through}
+.now{border-color:#e0c9a0}
+.now .ok{color:#1d1f21}.now .no{color:#c43d00}
+.caret{border-left:3px solid #8a5a00;margin:0 -1.5px}
+main:has(.result){max-width:1500px}
+.status.tucked{display:none}
+.result{display:grid;grid-template-columns:auto 1fr;gap:12px 36px;align-items:center}
+.result .label{color:#5c6066;font-size:18px}
+.result .value{color:#8a5a00;font-size:34px;line-height:1.2}
+.result .hero .label{font-size:30px;line-height:1.1}
+.result .hero .value{font-size:76px;line-height:1.05;margin-bottom:10px}
+.result .note{color:#5c6066;font-size:14px}
+.facts{grid-column:1/-1;display:flex;justify-content:space-between;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.facts .two{font-size:18px;line-height:1.4}
+.next{grid-column:1/-1;display:flex;gap:14px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.next button{padding:10px 20px}
+.graph{width:100%;display:block;font:15px ui-monospace,Menlo,monospace}
+.graph text{fill:#5c6066}
+.graph .grid{stroke:#ecedef}
+.graph .wpm{fill:none;stroke:#8a5a00;stroke-width:3.5}.graph circle.dot{fill:#8a5a00}
+.graph .burst{fill:none;stroke:#b4b7bc;stroke-width:3}.graph circle.bdot{fill:#b4b7bc}
+.graph .raw{fill:none;stroke:#8a5a00;stroke-width:2;stroke-dasharray:9 7;opacity:.55}
+.graph .best{stroke:#9a9da2;stroke-width:1.5}.graph .tag{fill:#5c6066}.graph text.tagged{fill:#fff}
+.graph .miss{stroke:#c43d00;stroke-width:3}
+.graph .hit{fill:transparent}.graph .hit:hover{fill:#8a5a0014}
+.misses{grid-column:1/-1;color:#5c6066;line-height:1.8}
+.misses span{display:inline-block;margin-right:2.5em}
+.misses b{color:#1d1f21;font-weight:normal}.misses i{color:#c43d00;font-style:normal}
+.cam{position:relative;height:270px;aspect-ratio:16/9;transform:scaleX(-1);background:#e3e4e6;border-radius:8px;overflow:hidden}
+.cam video,.cam svg{position:absolute;inset:0;width:100%;height:100%}
+kbd{color:#1d1f21}
+footer{flex-wrap:wrap}
+.help{display:flex;flex-direction:column;gap:10px}
+/* The hands from above, sizes in keys. Cel look: one line, flat skin, one hard shadow, no blending */
+.board{height:270px;background:#fff;border-radius:8px}
+.board .deep{fill:#a9b0bb}
+.board .body{fill:#e9edf1}
+.board .trackpad{fill:#dfe4ea;stroke:#c6ccd5;stroke-width:.04}
+.board .side{fill:#a4abb6}
+.board .key{fill:#fbfcfd}
+.board .blank{fill:#cfd5dd}
+.board .space{fill:#a9cbea}
+.board .glow{fill:#ffb31a}
+.board text{font-size:.4px;fill:#4d535c;text-anchor:middle;dominant-baseline:central}
+.board .hand{opacity:.94}
+.board .hand path{stroke-linecap:round;stroke-linejoin:round;fill:none}
+.board .hand .cast{fill:#c3c9d2;transform:translate(.16px,.24px)}
+.board .hand .outline{stroke:#4a2a1e;stroke-width:.15}
+.board .hand .ink{stroke:#4a2a1e;stroke-width:.075}
+.board .hand .skin{fill:#e5aa80}
+.board .hand .shade{fill:#d18f68}
+.board .lost{font-size:.42px}

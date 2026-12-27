@@ -1,3 +1,4 @@
+import os
 """Fine-tune a saved live net on a few fresh clips from this sitting.
 
   python warm_up.py --base model.pt --out tuned.pt clip1.npz clip2.npz ...
@@ -102,6 +103,8 @@ def main():
     torch.set_num_threads(2)
     fresh = []
     for f in a.clips:
+        if not os.path.exists(f):  # undone while this ran
+            continue
         with np.load(f, allow_pickle=False) as d:
             fresh.append(dict(x=d["x"], text=str(d["text"])))
     if not a.no_check:

@@ -28,12 +28,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 from live_decoder import LiveDecoder
-from rescore import Rescorer
+from rescore import ALONE, Rescorer
 from follow import Long as LiveFeatures
 from live_net import LiveNet
+from two_way import TwoWay
 from live_tracker import LiveTracker
 import coach
+import desk
 import gestures
+import lift
 import game
 import pad
 import pinch
@@ -46,12 +49,15 @@ PORT = int(os.environ.get("COUCH_PORT", 8766))
 BASE = Path(os.environ.get("COUCH_MODEL", HERE / "model.pt"))
 QUICK = Path(os.environ.get("COUCH_QUICK", HERE / "quick.pt"))  # optional: no look-ahead, shows a letter sooner, then model.pt corrects it
 LETTERS = " abcdefghijklmnopqrstuvwxyz "  # class 0 is the CTC blank
+RACE, RACES = ROOT / "race" / "web" / "dist", Path(os.environ.get("COUCH_RACES", ROOT / "data_race"))  # the timed test: its built page / its saved rounds, local like data/
 PRACTICE = Path(os.environ.get("COUCH_PRACTICE", ROOT / "data_live"))  # practice tracks stay local, like data/
 MOVING = float(os.environ.get("COUCH_MOVING", 0.3))  # fastest fingertip, in feature units
 QUIET_MS = 700  # letters are ignored once the hands have been still this long
 WAIT = 3  # outputs (67 ms each) the main model gets to confirm a quick letter
 LAND_STILL_MS, LAND_GIVE_UP_MS = 100, 2000  # form typing starts once the switch pinch is let go and the fingers rest this long / starts anyway
 # after. Waiting for both hands to read open opened in 19 of 29 tries on 2026-12-22, this in all of them, typically after 0.6 s
+SLID_MS = 200  # both middles closed this soon after both index fingers: one closing pinch read wrong first, not a delete
+CLOSING = 4  # outputs of a closing delete pinch
 PINCH_TAIL = 9  # outputs (67 ms each) of the closing switch pinch, cut from the end of the line: it read as a stray letter
 TYPE_WAIT_MS = 8000  # a search box nobody types in gives up after this
 END_MS = 2000  # a practice sentence ends after this much stillness
@@ -85,6 +91,15 @@ def typed_share(logps, text):
     return (int(ends.argmax()) + 1) / len(text)
 
 
+NAMES = json.loads((ROOT / "words" / "names.json").read_text()) if (ROOT / "words" / "names.json").exists() else {"words": [], "practise": [], "times": 0}
+
+
+def held_out():
+    """Sentences no net ever trains on (words/sentences_test.json): their clips give the honest letter error."""
+    f = ROOT / "words" / "sentences_test.json"
+    return set(json.loads(f.read_text())["sentences"]) if f.exists() else set()
+
+
 def least_practised():
     """The practice sentences typed the fewest times so far, in the recorder (data/) or here: new ones always come first."""
     done = collections.Counter()
@@ -96,6 +111,13 @@ def least_practised():
         with np.load(f, allow_pickle=False) as d:
             done[str(d["text"])] += 1
     sentences = json.loads((ROOT / "words" / "sentences.json").read_text())["sentences"]
+    names = [s for s in NAMES["practise"] if done[s] < NAMES["times"]]  # the person's own name first, until each is typed this often
+    if names:
+        low = min(done[s] for s in names)
+        return [s for s in names if done[s] == low]
+    fresh = [s for s in held_out() if not done[s]]  # never-trained sentences, for an honest score: one clip in three
+    if fresh and sum(done.values()) % 3 == 2:
+        return fresh
     fewest = min(done[s] for s in sentences)
     return [s for s in sentences if done[s] == fewest]
 
@@ -103,10 +125,11 @@ def least_practised():
 class Engine:
     def __init__(self, model=BASE):
         self.lock = threading.Lock()
-        self.tracker, self.decoder = LiveTracker(models=("distill",)), LiveDecoder()
+        self.tracker, self.decoder = LiveTracker(models=("distill",)), LiveDecoder(vocab=NAMES["words"], alone=ALONE)
         self.net, self.model = LiveNet(str(model)), Path(model).name
         self.quick = LiveNet(str(QUICK)) if QUICK.exists() else None
         self.session, self.clips, self.training = None, [], ""
+        self.two, self.fed = TwoWay(), [[[], 0]]  # reads a finished line again, both ways / [frames, outputs] the net got for this line, between resets
         self.rescorer, self.line = Rescorer(), []  # second opinion on finished lines / what the decoder got for this one
         self.tuned = None  # (net, quick, name) from the last tuning, waiting for the line being typed to end
         self.nav, self.nav_since = None, None  # Taps while navigating the web
@@ -114,6 +137,8 @@ class Engine:
         self.gesture = None  # (name, frames) while one is being recorded
         self.take = None  # file of the last recorded gesture
         self.game = None  # the target game, while it is on
+        self.desk = None  # typing into other Mac apps, while it is on
+        self.race = None  # the timed test, while it is on: its restart pinch and the hand points of the last rounds
         self.coach, self.coach_says, self.relearn = None, "", False  # the coach page, while it is on
         self.aim, self.aim_take = None, None  # frames of the aim round being played / file of the last one saved
         self.pad = pad.Pad()  # hand movement to pointer movement
@@ -123,6 +148,7 @@ class Engine:
         self.switch, self.stint = mouse.Switch(), collections.deque(maxlen=5400)  # the form's toggle / hand points since the last switch
         self.mouse, self.reader = None, pinch.Reader()  # the air mouse, while it is on
         self.features_time = None  # camera time of the newest frame
+        self.lift, self.erased = lift.Lift(), 0  # hands off the surface do not type / letters deleted from text the page already had
         self.restart()
 
     def restart(self, tracker=True):
@@ -132,6 +158,9 @@ class Engine:
         if tracker:
             self.tracker.reset()
         self.features = LiveFeatures()
+        self.lift.reset()
+        self.settle = None  # lift.Settle for the first seconds of a note
+        self.kept = self.index_end = self.restore = None  # the text before the last index delete / when that pinch ended / to put back at this switch
         self.practice, self.moved, self.began, self.ready = None, None, None, False
         self.clear()
 
@@ -148,8 +177,18 @@ class Engine:
         if self.quick:
             self.quick.reset()
         self.text = self.maybe = ""
-        self.line = []
+        self.line, self.fed = [], [[[], 0]]
         self.early, self.late, self.logps = [], [], []  # best class per output of the quick and of the main model
+
+    def back_down(self):
+        """Hands are back on the surface: find their centre anew. Air frames in it hid the first letters after a delete
+        (2026-12-24: 'orange' typed twice read as nothing; first letter right 4 -> 8 of 11, experiments/sweep_20261224/centre.py)."""
+        self.features = LiveFeatures()
+        self.net.reset()
+        if self.quick:
+            self.quick.reset()
+        self.fed.append([[], 0])
+        self.late += [0] * (len(self.early) - len(self.late))  # the main model never answers for what it had not finished
 
     def guess(self):
         """Letters the quick model has seen and the main model has neither confirmed nor had time to answer for."""
@@ -211,6 +250,19 @@ class Engine:
                     threading.Thread(target=self.next_round, args=(self.game,), daemon=True).start()
                 return dict(hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), game=self.game.view(),
                             ms=dict(track=1e3 * (time.perf_counter() - t0)))
+            if self.race:  # the page (race/, in Rust) reads the letters itself: it only needs the hands
+                xy, conf = self.tracker.step(img, t) or (None, None)
+                chances = None if xy is None else list(self.reader(xy, conf))
+                if chances:
+                    chances[0] = gestures.pinky(xy[0], chances[0])
+                self.race["pinch"].step(chances, t)
+                lifted = xy is None or self.lift.step(xy, conf, t)
+                if xy is not None:
+                    self.race["frames"].append((t, np.asarray(xy, np.float32), np.asarray(conf, np.float32), img.shape[1], img.shape[0], lifted))
+                    if not np.isfinite(xy).all():
+                        xy = None  # NaN is not JSON; the page holds the last place
+                return dict(race=dict(t=t, xy=None if xy is None else np.asarray(xy, float).round(3).tolist(), lifted=bool(lifted), pinch=self.race["pinch"].count),
+                            ms=dict(track=1e3 * (time.perf_counter() - t0)))
             if self.coach:
                 xy, conf = self.tracker.step(img, t) or (None, None)
                 h, w = img.shape[:2]
@@ -230,29 +282,62 @@ class Engine:
                     self.last_did = self.mouse.did()[0]
                     dlog("did", self.mouse.did()[1], "left", self.mouse.left.sure.round(2).tolist(), "right", self.mouse.right.sure.round(2).tolist())
                 switch = self.toggled(xy, conf, t)
-                return dict(hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), mouse=state, holding=self.mouse.holding(),
+                return dict(desk=self.desk and self.desk.view(), hands=None if xy is None else (xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), mouse=state, holding=self.mouse.holding(),
                             allowed=self.mouse.out.allowed(), pad=self.pad_box(xy, w, h), did=self.mouse.did(), switch=switch, stroke=self.mouse.stroke, ms=dict(track=1e3 * (time.perf_counter() - t0)))
             hands = self.tracker.step(img, t)
             t1 = time.perf_counter()
             switch = self.toggled(*(hands or (None, None)), t) if self.mouse else None
+            if self.desk:
+                self.desk.hands(hands is not None, t)
             if hands is None:
-                return dict(hands=None, switch=switch, ms=dict(track=1e3 * (t1 - t0)))
+                return dict(desk=self.desk and self.desk.view(), hands=None, switch=switch, ms=dict(track=1e3 * (t1 - t0)))
             xy, conf = hands
+            if self.aim is not None:  # a sticky board round also types: keep these frames too (no pointer while typing)
+                self.aim.append((time.time() * 1e3, t, xy, conf, (np.nan, np.nan)))
             if self.mouse and self.landing:
                 if self.landed(t, xy):
                     self.landing = None  # reading starts on the next frame, centred on where the hands rest now
+                    self.settle = lift.Settle()
                 h, w = img.shape[:2]
-                return dict(hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), landing=self.landing is not None, switch=switch, typing=True, ms=dict(track=1e3 * (t1 - t0)))
+                return dict(hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), landing=self.landing is not None, switch=switch, typing=True, desk=self.desk and self.desk.view(), ms=dict(track=1e3 * (t1 - t0)))
             event, cmds = None, []
             self.dn = getattr(self, "dn", 0) + 1
             if self.mouse and self.dn % 15 == 0:
                 dlog("typing frame ready", self.ready, "practice", self.practice is not None, "text", repr(self.text), "moved", self.moved)
+            if self.practice is not None:  # raw landmarks per camera frame, for features not yet invented
+                self.practice["raw"].append((t, np.asarray(xy, np.float32), np.asarray(conf, np.float32), img.shape[1], img.shape[0]))
+            # In practice too: a clip ended with 17 s of air typing glued to its sentence. Lifted hands now end it like still ones
+            was_away = self.lift.away()
+            lifted = self.lift.step(xy, conf, t)
+            if self.mouse and self.practice is None and self.switch.seen == t:
+                first = not self.lift.pinched
+                index = self.lift.finger == 1
+                if self.lift.backspace(self.switch.sure, t):
+                    if first and self.lift.finger == 1:
+                        self.kept = list(self.line[:-CLOSING - 1]), list(self.done), [[list(x), n] for x, n in self.fed], self.erased
+                    self.erase(first)
+                if index and self.lift.finger != 1:
+                    self.index_end = t
+                elif self.lift.finger == 1:
+                    self.index_end = None
+                lifted = lifted or self.lift.pinched
+            if was_away and not self.lift.away() and self.practice is None:
+                self.back_down()
+            if self.settle and self.mouse and self.practice is None:
+                if self.lift.away() or self.done:  # a delete or a finished line: the note is under way
+                    self.settle = None
+                else:
+                    away, arrived = self.settle.step(xy, t, max(sum(k > 0 and k != last for last, k in zip([0, *ids], ids)) for ids in (self.early, self.late)))
+                    lifted = lifted or away
+                    if arrived:
+                        self.features, self.moved, self.began = LiveFeatures(), None, None
+                        self.forget()
             for x in self.features.push(t, xy):
                 self.ready = True
-                if np.abs(x[TIPS]).max() > MOVING:
+                if not lifted and np.abs(x[TIPS]).max() > MOVING:
                     self.began = self.began if self.began is not None else t
                     self.moved = t
-                idle = self.moved is None or t - self.moved > QUIET_MS
+                idle = lifted or self.moved is None or t - self.moved > QUIET_MS
                 if self.practice is not None:
                     self.practice["x"].append(x)
                     self.practice["t"].append(t)
@@ -260,6 +345,7 @@ class Engine:
                 if early is not None:
                     self.early.append(0 if idle else int(early.argmax()))
                 logp = self.net.push(x)
+                self.fed[-1][0].append(x)
                 if logp is not None:
                     if self.practice is not None:
                         self.logps.append(logp)
@@ -269,6 +355,7 @@ class Engine:
                         logp[0] = 0
                     if self.nav is None or self.nav.mode == "type" or self.practice is not None:
                         self.line.append(logp)
+                        self.fed[-1][1] += 1
                         self.text, self.maybe = self.decoder.push(logp)
                     else:
                         new = self.nav.push(logp)
@@ -276,7 +363,7 @@ class Engine:
                         if self.nav.mode == "type":
                             self.nav_since = t
                             self.decoder.reset()
-                            self.line = []
+                            self.line, self.fed = [], [[[], 0]]
             if self.moved is not None and (t - self.moved > END_MS or self.finish):
                 event = self.still()
             self.finish = False
@@ -290,32 +377,52 @@ class Engine:
                     self.nav.set("move")
             t2 = time.perf_counter()
             h, w = img.shape[:2]
-            return dict(hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), conf=float(np.median(conf)),
+            if self.desk and self.mouse_paused:
+                self.desk.text("".join(d + " " for d in self.done) + self.text)
+            return dict(desk=self.desk and self.desk.view(), hands=(xy[:, [4, 8, 12, 16, 20]] / [w, h]).round(4).tolist(), conf=float(np.median(conf)),
                         ready=self.ready, text="".join(d + " " for d in self.done) + self.text, maybe=self.maybe, guess="" if self.nav and self.nav.mode != "type" else self.guess(), event=event,
-                        cmds=cmds, switch=switch, nav=self.nav.mode if self.nav else None,
+                        cmds=cmds, switch=switch, lifted=lifted, erased=self.erased, nav=self.nav.mode if self.nav else None,
                         ms=dict(track=1e3 * (t1 - t0), read=1e3 * (t2 - t1)))
+
+    def erase(self, first=False):
+        """Backspace while typing: one letter off the end of what was typed, or off the text the page had before (erased counts those).
+        first: the pinch just closed, so letters read while it was closing are junk and go with it."""
+        if first and len(self.line) <= 200:
+            self.decoder.reset()
+            for logp in self.line[:-CLOSING - (self.lift.finger == 1)]:  # the index pair is held 60 ms longer, one output more
+                self.decoder.push(logp)
+        last = self.decoder.finish()
+        last = (last if isinstance(last, str) else "".join(last)).strip()
+        text = " ".join([*self.done, last]).strip()
+        self.moved = self.began = None
+        self.forget()
+        self.done = [text[:-1].rstrip()] if len(text) > 1 else []
+        self.erased += not text
 
     def still(self):
         """Hands stopped: close the line, and the practice sentence if there is one."""
         began, moved, self.moved, self.began = self.began, self.moved, None, None
         last = self.decoder.finish()
         last = (last if isinstance(last, str) else "".join(last)).strip()
-        if last and " " in last:
-            last = self.rescorer(self.line) or last
+        if last and (self.two.nets or " " in last):
+            last = (self.rescorer(self.two(self.line, self.fed)) or last).strip()
         p, again = self.practice, False
         if p is None:
             if last:
                 self.done.append(last)
         elif moved - began < 60 * len(p["text"]):  # a twitch, not a sentence
-            p["x"], p["t"] = p["x"][-30:], p["t"][-30:]
+            p["x"], p["t"], p["raw"] = p["x"][-30:], p["t"][-30:], p["raw"][-30:]
         elif typed_share(self.logps, p["text"]) < (0.85 if " " in p["text"].strip() and len(p["text"]) > 12 else 0.7):  # paused midway: saving half a sentence would teach wrong letters
-            p["x"], p["t"], again = [], [], True
+            p["x"], p["t"], p["raw"], again = [], [], [], True
         else:
             t = np.array(p["t"])
             keep = (t >= began - 300) & (t <= moved + 300)
             PRACTICE.joinpath(self.session).mkdir(parents=True, exist_ok=True)
             path = PRACTICE / self.session / f"{len(self.clips):04d}.npz"
-            np.savez_compressed(path, x=np.array(p["x"], np.float32)[keep], text=p["text"], read=last)
+            raw = [r for r in p["raw"] if began - 300 <= r[0] <= moved + 300]
+            extra = dict(raw_t=np.array([r[0] for r in raw]), raw_xy=np.stack([r[1] for r in raw]), raw_conf=np.stack([r[2] for r in raw]),
+                         raw_wh=np.array([r[3:] for r in raw])) if raw else {}
+            np.savez_compressed(path, x=np.array(p["x"], np.float32)[keep], text=p["text"], read=last, **extra)
             self.clips.append(path)
             self.practice = None
             if len(self.clips) >= 6 and len(self.clips) % 3 == 0:
@@ -326,7 +433,7 @@ class Engine:
     def start_practice(self, text):
         with self.lock:
             self.session = self.session or time.strftime("%Y%m%d%H%M%S")
-            self.practice, self.moved, self.began = dict(text=text, x=[], t=[]), None, None
+            self.practice, self.moved, self.began = dict(text=text, x=[], t=[], raw=[]), None, None
             self.clear()
 
     def start_gesture(self, name):
@@ -363,13 +470,14 @@ class Engine:
             frames, self.aim = self.aim or [], None
         if not frames:
             return dict(take=None)
-        self.aim_take = gestures.FOLDER / "aim" / time.strftime("%Y%m%d") / f"{time.time_ns() // 10 ** 6}.npz"
+        what = events[0].get("what") if events and isinstance(events[0], dict) else None
+        self.aim_take = gestures.FOLDER / ("board" if what == "board" else "aim") / time.strftime("%Y%m%d") / f"{time.time_ns() // 10 ** 6}.npz"
         self.aim_take.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(self.aim_take, wall=np.array([f[0] for f in frames]), t=np.array([f[1] for f in frames]),
                             xy=np.array([np.full((2, 21, 2), np.nan) if f[2] is None else f[2] for f in frames], np.float32),
                             conf=np.array([np.zeros((2, 21)) if f[2] is None else f[3] for f in frames], np.float32),
                             pointer=np.array([f[4] for f in frames], np.float32), screen=np.array(self.mouse.out.size if self.mouse else (0, 0)),
-                            events=json.dumps(events), settings=json.dumps(dict(speed=mouse.SPEED, up=mouse.UP, ruler=mouse.RULER, finished=finished)))
+                            events=json.dumps(events), settings=json.dumps(dict(speed=mouse.SPEED, up=mouse.UP, ruler=mouse.RULER, feel=mouse.FEEL, tall=mouse.TALL, fixes=pad.FIXES, finished=finished)))
         return dict(take=self.aim_take.stem)
 
     def aim_video(self, take, kind, data):
@@ -401,6 +509,25 @@ class Engine:
         with self.lock:
             self.reader = pinch.Reader()
         return dict(takes=n)
+
+    def use_race(self):
+        self.use_mouse(False)
+        with self.lock:
+            self.lift.reset()
+            self.race = dict(pinch=mouse.Switch(), frames=collections.deque(maxlen=6000))
+            return self.net.dump()
+
+    def save_race(self, result):
+        """Keep a finished round: hand points with the words asked for and read. Nothing trains on these by itself."""
+        with self.lock:
+            frames = [f for f in self.race["frames"] if result["start"] - 1000 <= f[0] <= result["end"] + 1000] if self.race else []
+        if not frames:
+            return dict(saved=False)
+        path = RACES / time.strftime("%Y%m%d") / f"{time.time_ns() // 10 ** 6}.npz"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, raw_t=np.array([f[0] for f in frames]), raw_xy=np.stack([f[1] for f in frames]), raw_conf=np.stack([f[2] for f in frames]),
+                            raw_wh=np.array([f[3:5] for f in frames]), lifted=np.array([f[5] for f in frames]), result=json.dumps(result), model=self.model)
+        return dict(saved=True)
 
     def use_coach(self):
         self.use_mouse(False)
@@ -482,11 +609,18 @@ class Engine:
         self.take = None
         return dict(dropped=True)
 
-    def pause_mouse(self, typing, pinched=False):
+    def pause_mouse(self, typing, pinched=False, why=""):
         """The form switches between typing and mouse. -> what was typed since the last switch"""
+        # The rescorer and the stint save take 300-430 ms: done after the lock, so the frame loop does not stall at the switch
         with self.lock:
-            read = self.typed(pinched) if self.mouse_paused and not typing else ""
-            self.save_stint()
+            closing = self.mouse_paused and not typing
+            line, done, fed = list(self.line), list(self.done), [[list(x), n] for x, n in self.fed]
+            self.back = 0  # letters of the page's own text to put back
+            if closing and pinched and self.restore:
+                (line, done, fed, before), pinched = self.restore, False  # its closing letters are cut already
+                self.back = self.erased - before
+            frames, label = list(self.stint), "typing" if self.mouse_paused else "mouse"
+            self.stint.clear()
             self.practice = None
             self.restart(tracker=False)  # fresh typing state, button let go; a tracker reset here read as "hands off" and bounced back to mouse
             self.mouse_paused = typing
@@ -494,20 +628,24 @@ class Engine:
             self.switch.disarm()
             if self.mouse:
                 self.mouse.wait_open = not typing  # the pinch that ended typing must not act as Enter
-            return read
+        t0 = time.perf_counter()
+        read = self.typed(pinched, line, done, fed) if closing else ""  # the frame loop is in the mouse branch now: it uses neither
+        self.save_stint(frames, label, why, typed_ms=round(1e3 * (time.perf_counter() - t0)), line_len=len(line))
+        return read
 
-    def typed(self, pinched):
+    def typed(self, pinched, line, done, fed=()):
         """Everything typed in this stint, the unfinished line too, without the letters the closing pinch made."""
-        line = self.line[:-PINCH_TAIL] if pinched else self.line
+        line = line[:-PINCH_TAIL] if pinched else line
         last = ""
         if any(int(np.argmax(p)) for p in line):
+            line = self.two(line, fed)
             last = self.rescorer(line)
             if last is None:
                 self.decoder.reset()
                 for p in line:
                     self.decoder.push(p)
                 last = self.decoder.finish()
-        return " ".join([*self.done, last.strip()]).strip()
+        return " ".join([*done, last.strip()]).strip()
 
     def landed(self, t, xy):
         """Hands travelling to the cushion read as letters: nothing counts until the switch pinch is let go and the fingers rest."""
@@ -523,31 +661,43 @@ class Engine:
 
     def toggled(self, xy, conf, t):
         """Watch for the form's switch pinch. -> [switches so far, the mode the last one was made in]"""
-        self.chances = None if xy is None else self.reader(xy, conf)
+        self.chances = None if xy is None else list(self.reader(xy, conf))
+        if self.chances:  # as in mouse mode, or the delete pinch while typing misses pinkies
+            self.chances[0] = gestures.pinky(xy[0], self.chances[0])
         fired = self.switch.step(self.chances, t)
         if fired:
             self.switched_in = "typing" if self.mouse_paused else "mouse"
+            # On the way to both middles the hands can read as both index fingers: "planet" lost its t, "kitchen" its en (2026-12-25)
+            slid = self.index_end is None or self.switch.since - self.index_end <= SLID_MS
+            self.restore = self.kept if self.mouse_paused and self.kept and slid else None
+            if self.desk:
+                self.desk.flip()
         self.stint.append((t, xy, conf, fired))
         return [self.switch.count, getattr(self, "switched_in", None)]
 
-    def save_stint(self):
-        """Keep the hand points between two switches: they show missed and false switches, and can train the pinch reader."""
-        frames = list(self.stint)
-        self.stint.clear()
+    def save_stint(self, frames, label, why="", **timing):
+        """Keep the hand points between two switches: they show missed and false switches, and can train the pinch reader.
+        saw = switch fire times; end = what ended the stint (pinch, or the page: enter, click, switch...)."""
         if len(frames) < 10:
             return
         path = gestures.FOLDER / "switch" / time.strftime("%Y%m%d") / f"{time.time_ns() // 10 ** 6}.npz"
-        gestures.save(path, "typing" if self.mouse_paused else "mouse", [f[:3] for f in frames], json.dumps([f[0] for f in frames if f[3]]))
+        gestures.save(path, label, [f[:3] for f in frames], json.dumps([f[0] for f in frames if f[3]]), end=why or "page", end_t=frames[-1][0], **timing)
 
-    def use_mouse(self, on, pretend=False):
+    def use_mouse(self, on, pretend=False, desktop=False):
         with self.lock:
+            if self.desk:
+                self.desk.close()
+            self.desk = None
             if self.mouse:
                 self.mouse.reset()  # never leave the button down
-            self.game = self.coach = None
+            self.game = self.coach = self.race = None
             self.stint.clear()
             self.switch.disarm()
             self.mouse = Mouse(gestures.Dry() if pretend else Mac()) if on else None
             self.mouse_paused = False
+            if on and desktop:
+                self.mouse.out = desk.NoEnter(self.mouse.out)
+                self.desk = desk.Desk(self.pause_mouse)
             self.gesture, self.take, self.gesture_session = None, None, time.strftime("%Y%m%d%H%M%S")
             self.practice = None
             self.tracker.reset()
@@ -572,7 +722,12 @@ class Engine:
         if self.training.startswith("learning") or not self.clips:
             return
         self.training = f"learning from {len(self.clips)} sentences"
-        threading.Thread(target=self._learn, args=(list(self.clips),), daemon=True).start()
+        test = held_out()
+        keep = [c for c in self.clips if str(np.load(c)["text"]) not in test]
+        if not keep:
+            self.training = "only held-out test sentences this sitting: nothing to learn from"
+            return
+        threading.Thread(target=self._learn, args=(keep,), daemon=True).start()
 
     def _learn(self, clips):
         t0, jobs = time.time(), []
@@ -650,6 +805,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps(dict(mouse.table(), old=any(f.stat().st_mtime > STARTED for f in HERE.glob('*.py')))).encode())
         if path == "/sentences":
             return self.reply(200, json.dumps(dict(sentences=least_practised())).encode())
+        if path == "/race":
+            path = "/race/index.html"
+        if path.startswith("/race/"):
+            kinds = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css"}
+            f = RACE / Path(path).name  # the name alone: nothing outside the folder can be asked for
+            if f.suffix in kinds and f.is_file():
+                return self.reply(200, f.read_bytes(), kinds[f.suffix])
+            if f.name == "index.html":
+                return self.reply(503, b"The timed test is not built yet: run  make race", "text/plain; charset=utf-8")
         self.reply(404)
 
     def do_POST(self):
@@ -681,11 +845,13 @@ class Handler(BaseHTTPRequestHandler):
             dlog("page", q.get("m", ""))
             out = {}
         elif url.path == "/mouse-pause":
-            read = ENGINE.pause_mouse(q.get("on") == "1", q.get("why") == "pinch")
+            read = ENGINE.pause_mouse(q.get("on") == "1", q.get("why") == "pinch", q.get("why") or "")
             dlog("mouse-pause", ENGINE.mouse_paused, "why", q.get("why", ""))
-            out = dict(read=read)
+            out = dict(read=read, back=ENGINE.back)
         elif url.path == "/mouse":
-            ENGINE.use_mouse(q.get("on") == "1", q.get("pretend") == "1")
+            if q.get("desk") == "1" and not desk.HELPER.exists():
+                return self.reply(503, b'{"error": "run  make mac  first"}')
+            ENGINE.use_mouse(q.get("on") == "1", q.get("pretend") == "1", q.get("desk") == "1")
             out = {}
         elif url.path == "/gesture" and q.get("name") in gestures.NAMES:
             ENGINE.start_gesture(q["name"])
@@ -707,6 +873,9 @@ class Handler(BaseHTTPRequestHandler):
             mouse.CALIB_FILE.unlink(missing_ok=True)
             mouse.CALIB = None
             out = {}
+        elif url.path == "/board-note":  # kept as it happens: a round given up halfway used to lose its words
+            gestures.board_note(json.loads(body))
+            out = {}
         elif url.path == "/aim-start":
             ENGINE.aim_start()
             out = {}
@@ -714,6 +883,17 @@ class Handler(BaseHTTPRequestHandler):
             out = ENGINE.aim_end(json.loads(body or b"[]"), q.get("keep") == "1")
             if q.get("learn") == "1" and out["take"]:
                 out["says"] = steer.learn()
+        elif url.path == "/feel":  # the move trainer's switch between the feels of steering
+            with ENGINE.lock:
+                mouse.feel({"new": "whole", "whole": "old", "old": "new"}[mouse.FEEL])
+                ENGINE.pad.last = ENGINE.left_pad.last = None  # another point on the hand: not a movement
+            out = dict(feel=mouse.FEEL)
+        elif url.path == "/fixes":  # the aim trainer's switch between the mouse with and without the fixes of 2026-12-24
+            with ENGINE.lock:
+                if q.get("flip") == "1":
+                    pad.FIXES = not pad.FIXES
+                    ENGINE.pad.last = ENGINE.left_pad.last = None
+            out = dict(fixes=pad.FIXES)
         elif url.path == "/steer-clear":
             steer.clear()
             out = {}
@@ -723,6 +903,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/game":
             ENGINE.use_game()
             out = {}
+        elif url.path == "/race-on":  # -> the net's weights, for the page
+            return self.reply(200, ENGINE.use_race(), "application/octet-stream")
+        elif url.path == "/race-save":
+            out = ENGINE.save_race(json.loads(body))
         elif url.path == "/coach":
             ENGINE.use_coach()
             out = {}

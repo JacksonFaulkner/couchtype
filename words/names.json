@@ -1,0 +1,15 @@
+{
+ "note": "extra words the decoder must know (names): scored like a fairly common word",
+ "words": [
+  "jackson",
+  "faulkner"
+ ],
+ "practise": [
+  "jackson faulkner",
+  "my name is jackson faulkner",
+  "jackson faulkner here",
+  "sincerely jackson faulkner",
+  "thanks jackson faulkner"
+ ],
+ "times": 8
+}

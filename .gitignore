@@ -3,6 +3,8 @@ data/
 data_cache/
 data_live/
 data_gestures/
+data_race/
+data_phone/
 *.mov
 *.mp4
 *.webm
@@ -24,3 +26,17 @@ experiments/
 __pycache__/
 .DS_Store
 .venv/
+
+# Rust builds
+race/target/
+race/web/dist/
+
+# Tracker speed test: copied libraries and models, timings from devices
+speed/www/lib/
+speed/www/*.onnx
+speed/www/*.task
+speed/results.jsonl
+
+# Phone training: hand points, nets, scores with typed text; the tracker's licence is not cleared for sharing
+race/train/out/
+race/train/*.onnx

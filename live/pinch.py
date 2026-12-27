@@ -18,6 +18,7 @@ MODEL = Path(__file__).resolve().parent / "pinch_model.npz"
 CACHE = Path(__file__).resolve().parent.parent / "data_cache"  # points of older clips (pinch/) and of plain typing (pinch_typing/)
 CLOSING_MS = 150
 TOUCH, APART = 0.45, 0.7  # thumb to nearest fingertip, in hand sizes: up to here it can be a pinch / from here on it is none. Real ones are mostly under 0.45, open hands over 0.7
+OTHERS = ("1798134718131",)  # recordings of somebody else's hands
 KEEP = [0] + list(range(5, 21))  # every joint but the thumb's
 # What each hand (left, right) holds in a recorded take: 0 open, 1 index .. 4 pinky. None: it changes during the take.
 HOLDS = {"click": (1, 1), "double": (1, None), "drag-left": (1, 1), "drag-right": (1, 1), "right-click": (1, 2), "escape": (1, 3), "new-tab": (1, 4),
@@ -273,6 +274,50 @@ def games():
     return out
 
 
+def used(skip=()):
+    """Pinches from real use whose finger the picture names clearly -> like held(). skip: days to leave out, for tests.
+
+    Both hands' middles, from the form's switch pinches. And left pinkies: the drills had them in one sitting only, with the pinky tip
+    above the ring's, while in use it is below it in 8 or 9 frames of 10 (2026-12-24), and such a pinch was read as the ring. A hold counts
+    whole, also the frames where the ring looks as close. Held-out days: 18 -> 30 of 32 pinky holds read right, the rest unchanged."""
+    out = []
+    for f in sorted(gestures.FOLDER.glob("switch/*/*.npz")) + sorted(gestures.FOLDER.glob("aim/*/*.npz")):
+        day, stint = f.parent.name, f.parent.parent.name == "switch"
+        if day in skip or f.stem in OTHERS:
+            continue
+        with np.load(f) as d:
+            xy, conf = d["xy"].astype(float), d["conf"].astype(float)
+        ok = np.isfinite(xy).all((1, 2, 3))
+        if stint and ok.sum() >= 10:
+            pair = []
+            for h in (0, 1):
+                gaps, seen = thumb_gaps(xy[ok, h]), conf[ok, h, 4]
+                clear = (gaps[:, 1] < 0.25) & (gaps[:, 0] > 0.35) & (seen > 0.5)
+                pair.append((xy[ok, h][clear], seen[clear], 2, "sw" + day))
+            if all(len(q[0]) for q in pair):
+                out.append(pair)
+        for k in pinky_holds(xy[:, 0], conf[:, 0]):
+            out.append([(xy[k[::2], 0], conf[k[::2], 0, 4], 4, "use" + day), None])
+    return out
+
+
+def pinky_holds(xy, conf):
+    """One hand's points -> frame numbers of every hold that is a pinky pinch"""
+    ok = np.isfinite(xy).all((1, 2)) & (np.median(conf, 1) > 0.6)
+    gaps = np.full((len(xy), 4), 9.0)
+    gaps[ok] = thumb_gaps(xy[ok])
+    near, out = np.flatnonzero(gaps.min(1) < TOUCH), []
+    for k in np.split(near, np.flatnonzero(np.diff(near) > 3) + 1):
+        if len(k) < 6:
+            continue
+        two = np.sort(gaps[k], 1)
+        clear = (two[:, 0] < 0.3) & (two[:, 1] - two[:, 0] > 0.25) & (conf[k, 4] > 0.5)
+        n = np.bincount(gaps[k].argmin(1)[clear], minlength=4)
+        if n[3] >= 4 and n[3] >= 0.85 * n.sum() and n[3] >= 0.3 * len(k):
+            out.append(k)
+    return out
+
+
 def learn(takes_, quiet, played=()):
     """-> the model of the left and of the right hand"""
     out = []
@@ -295,7 +340,7 @@ def train():
     import coach  # it needs this module
     all_ = takes()
     new = MODEL.with_suffix(".new.npz")
-    np.savez(new, **{f"{k}_{part}": v for k, m in zip(("left", "right"), learn(all_, typing(), games() + coach.marks())) for part, v in m.items()})
+    np.savez(new, **{f"{k}_{part}": v for k, m in zip(("left", "right"), learn(all_, typing(), games() + coach.marks() + used())) for part, v in m.items()})
     new.replace(MODEL)
     return len(all_)
 

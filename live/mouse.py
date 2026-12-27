@@ -17,15 +17,23 @@ import ctypes
 import json
 import math
 import os
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
+
+import pad
 
 START, STOP = 0.5, 0.3       # chance of any pinch that closes a hand / below which it is open again
 SPEED = 1.25                 # screens per pad width for a slow hand
 # A steep slow/fast curve (gain 0.35 -> 2.6 around 0.8 pad widths/s) won offline on 2026-12-20 but was far wilder live: reverted.
 SETTLE_MS = 60               # a pinch must last this long before it acts
 REFIRE_MS = 250              # the same key again this soon after the last one ended: the right pinch flickered open, not a new press
+DELETE_AGAIN_MS = 90         # except backspace: quick taps are meant, and one letter too many costs little
+DELETE_MS = 80               # both pinkies on their thumbs this long delete, also straight out of steering (2026-12-24: the right hand went
+# from the index to the pinky without opening, the app went on steering for seconds, and the left pinky command-clicked)
+CMD_CLICK_MS = 250           # so a left pinky while steering waits this long: the right pinky may be on its way
 LATEST_MS = 165              # an unclear pinch acts after this with the best guess; a tap that ends earlier acts as it ends
 KEEP, FLOOR = 0.5, 0.03      # how much of the proof for each finger carries over to the next frame / no single frame may rule a finger out
 NEED = {"move": 0.0, "scroll": 0.0, "click": 3.0}  # lead over the next finger, in log-chances, to act before LATEST_MS; 2.0 for the rest
@@ -38,6 +46,9 @@ STILL = 0.02                 # a hand that moved less than this (pad widths) sin
 REWIND_MS = 150             # a left click puts the pointer back where it was this long before the pinch was seen
 # Opening the hand drags the index fingertip, and the pointer with it, about 90 px (2026-12-23, 188 strokes): letting go puts
 # the pointer back where it last rested. On 108 recorded hits 39% were still on the target after letting go before, 76% with this.
+FIXED_REWIND_MS, FIXED_HOLD_BELOW, FIXED_QUICK = 80, 0.7, 12.0  # with pad.FIXES, in place of REWIND_MS, HOLD_BELOW and the filter's 3.0
+RING_LEAD = 2.0  # a left ring centres the steered pointer only with this lead over the next finger; less was a click read wrong
+WAKE_MS = 100  # after a switch the mouse wakes once both middles have been off their thumbs this long
 HOLD_BELOW = 0.8             # steering: a pinch less sure than this may be opening, so the pointer waits
 PARK_MS, PARK_OVER_MS = 300, 100  # look this far back for a rest / a rest is slow over this long
 PARK_SPEED, PARK_NEAR = 0.1, 0.02  # screen widths a second that count as resting / a rest this close to the stroke's start is the start, not the target
@@ -46,7 +57,7 @@ AGAIN_MS = 450               # a new click this soon after the last is a double 
 WAIT_MS, EVERY_MS = 450, 70  # a held arrow starts repeating after / repeats every
 # Left pinky tapped alone, held this long: pointer to the middle. In 13 minutes of aim rounds one stray pinky lasted 120 ms or more (133);
 # the player's own taps in the form lasted 163 to 230. The left middle was tried on 2026-12-22: too many stray lone taps, and not wanted.
-RING = 2
+RING, PINKY = 2, 3
 HOME_FINGERS, HOME_TAP_MIN_MS, HOME_TAP_MS = (2, 3), 120, 1500  # ring since late 2026-12-22, asked for; the pinky too, alone it does nothing else
 HOME_MS = 700                # both hands out of sight this long: the pointer goes to the middle of the screen
 LOST_MS = 200                # hand gone this long: let go
@@ -157,6 +168,27 @@ STEER = None  # 2x2, how the player's own push maps to the screen: learned from 
 BOOST_FROM = 0.004  # pad widths per frame: slower than this (jitter, fine aim) gets no direction boost, full by twice it
 
 
+# The feel of steering, three versions to compare in the move trainer (key n there; the app starts with "new").
+# new, 2026-12-23, from 183 recorded slides: the up-down boost switched on in the middle of a stroke and threw "up" past the dot, so up-down
+# is a steady TALL times faster instead (1.15, gentle: "up" overshot 4 of 11 times in the latest sprints); the gain follows the speed over the last 0.12 s, not one frame's; the camera's uneven clock is
+# ignored, the hand's steps do not follow it; the pointer waits longer for the hand to land, then follows much smaller movements.
+FRAME_MS = 1000 / 30         # every built-in camera format tops out at 30 a second
+TALL = 1.15                  # up-down goes this much further than sideways
+SLOW, QUICK, HALF_WAY = 0.95, 0.95, 0.5  # gain of a slow hand / added for a fast one / pad widths a second where half of it is added
+# Once the pointer may move, the hand is already at speed and the pointer leapt off ("way too fast" live, 2026-12-23; the old feel leaps
+# the same in replay, EASE_MS is over by then). Counted from its first movement: 41 -> 19 px in the first 4 frames, slides end 8% shorter.
+RAMP_FROM, RAMP_MS = 0.3, 250  # share of the speed when the pointer starts to move / full speed after this long
+FEELS = {"old": dict(LAND_MS=100, EASE_MS=250, STILL=0.02, STILL_HZ=1.2, FEEL="old"),
+         "new": dict(LAND_MS=200, EASE_MS=1, STILL=0.0075, STILL_HZ=2.0, FEEL="new")}
+FEELS["whole"] = dict(FEELS["new"], FEEL="whole")  # as new, but the whole hand steers, not only the index finger and the knuckles
+
+
+def feel(name):
+    globals().update(FEELS[name])
+    pad.WHOLE = name == "whole"
+    pad.REACH = 0.72 if pad.WHOLE else 0.75  # the same pointer speed for both
+
+
 def drive(step, heading=None):
     """One frame of movement on the pad -> pointer movement, both in widths. A fast hand goes further.
     heading: the stroke's smoothed direction, so one jittery frame cannot pick up the up-down boost."""
@@ -166,20 +198,24 @@ def drive(step, heading=None):
         step = calibrate(step)
         return step * SPEED * (1 + min(12 * np.hypot(*step), 1.5))
     heading = step if heading is None else heading
+    if FEEL != "old":
+        v = np.hypot(*heading) * 1000 / FRAME_MS  # pad widths a second
+        return step * np.array([1, TALL]) * SPEED * (SLOW + QUICK * v ** 2 / (v ** 2 + HALF_WAY ** 2))
     fade = np.clip(np.hypot(*heading) / BOOST_FROM - 1, 0, 1)
     return step * SPEED * (1 + min(12 * np.hypot(*step), 1.5)) * (1 + (boost(heading) - 1) * fade)
 
 
 class Smooth:
     """One Euro filter: steady when slow, quick when fast."""
-    def __init__(self, still=1.2, quick=3.0):
-        self.still, self.quick, self.x, self.v, self.t = still, quick, None, 0.0, None
+    def __init__(self, still=None, quick=None):
+        quick = (FIXED_QUICK if pad.FIXES else 3.0) if quick is None else quick
+        self.still, self.quick, self.x, self.v, self.t = STILL_HZ if still is None else still, quick, None, 0.0, None
 
     def __call__(self, x, t):
         if self.x is None or t - self.t > LOST_MS:
             self.x, self.v, self.t = x, np.zeros(2), t
             return x
-        dt = max((t - self.t) / 1e3, 1e-3)
+        dt = max(round((t - self.t) / FRAME_MS), 1) * FRAME_MS / 1e3 if FEEL != "old" else max((t - self.t) / 1e3, 1e-3)
         a = lambda hz: 1 / (1 + 1 / (2 * math.pi * hz * dt))
         self.v = self.v + a(1.0) * ((x - self.x) / dt - self.v)
         self.x = self.x + a(self.still + self.quick * np.hypot(*self.v)) * (x - self.x)
@@ -235,6 +271,9 @@ class Pinch:
         return self.finger is not None and t - self.began >= SETTLE_MS
 
 
+feel("new")
+
+ARM_MS = 100
 SWITCH_FINGER, SWITCH_MS = 1, 165  # middle on both hands, held this long. Typing alone: 0 such holds of even 100 ms in 36 minutes; at 300 the
 # player's own attempts of 67-199 ms were missed (2026-12-22)
 
@@ -248,6 +287,7 @@ class Switch:
 
     def disarm(self):
         self.armed, self.since, self.seen, self.sure = False, None, -1e9, [np.eye(5)[0]] * 2
+        self.low = None
 
     def step(self, chances, t):
         """chances: from pinch.Reader for the left and right hand, or None -> True on the frame it fires"""
@@ -260,6 +300,12 @@ class Switch:
         self.seen = t
         self.sure = [0.35 * s + 0.65 * np.asarray(c, float) for s, c in zip(self.sure, chances)]
         if all(1 - s[0] < STOP for s in self.sure):
+            self.armed = True
+        # 2026-12-24: a resting hand often reads as an index pinch, so "both open" never came and holds were refused.
+        # Arm once both middles have been off their thumbs ARM_MS (replay: 4 of 64 refused holds fire, no bounce fires).
+        low = max(s[1 + SWITCH_FINGER] for s in self.sure) < STOP
+        self.low = (self.low or t) if low else None
+        if pad.FIXES and self.low is not None and t - self.low >= ARM_MS:
             self.armed = True
         if min(s[1 + SWITCH_FINGER] for s in self.sure) <= START:
             self.since = None
@@ -288,7 +334,10 @@ class Mouse:
         self.trail, self.frozen, self.ruling = [], False, False
         self.places = []  # every frame of this stroke: (t, pointer place), to find where it last rested
         self.gone, self.home = 0.0, False
+        self.off = [None, None]  # since when each middle is off its thumb, while wait_open
         self.wait_open = False  # set after a switch: ignore both hands until they have let go
+        self.pinkies = None  # since when both pinkies are on their thumbs
+        self.deleter = None  # .began of the last left pinky that deleted: until it lets go it does nothing else
         self.leader_used = None  # .began of the last left pinch that led a right-hand action
         self.homed = None  # .began of the last left pinch that centred the pointer: steering goes on under it
         self.chorded = None  # .began of the last left pinch that did its click: once is enough
@@ -336,7 +385,7 @@ class Mouse:
             if np.hypot(*(place - old[1])) / width < PARK_SPEED * (when - old[0]) / 1e3:
                 if np.hypot(*(place - self.places[0][1])) > PARK_NEAR * width:
                     self.pos = place.copy()
-                    self.out.move(self.pos, False)
+                    getattr(self.out, "glide", self.out.move)(self.pos, False)
                 return
 
     def best(self):
@@ -344,6 +393,8 @@ class Mouse:
         if self.left.finger is not None and self.left.began == self.clicked:  # the right index flickered open during a click: steer on, no Escape
             return ("move" if int(self.right.proof.argmax()) == 0 else "nothing"), 0.0
         acts = {f: a for (l, f), a in ACTS.items() if l == self.left.finger}
+        if self.left.finger is not None and self.left.began == self.deleter:  # a right pinky misread in the middle of deleting pasted and copied
+            return ("backspace" if int(self.right.proof.argmax()) == PINKY else "nothing"), 0.0
         if not acts:
             return "nothing", 0.0
         order = sorted(acts, key=lambda f: -self.right.proof[f])
@@ -361,7 +412,9 @@ class Mouse:
         self.pos = np.array(self.out.where(), float)
         self.trail, self.places = [], [(t, self.pos.copy())]  # places from an earlier stroke would throw the next click there
         last, ended = getattr(self, "last_key", (None, -1e9))
-        if self.act not in ("move", "scroll") and not (self.act == last and t - ended < REFIRE_MS):
+        if act == "backspace":
+            self.deleter = self.left.began
+        if self.act not in ("move", "scroll") and not (self.act == last and t - ended < (DELETE_AGAIN_MS if act == "backspace" else REFIRE_MS)):
             self.fired = [self.fired[0] + 1, self.act]
             self.out.key(self.act)
 
@@ -392,6 +445,12 @@ class Mouse:
                 finger = 1  # still not clearly index: it was a click
         elif not ended and not (L.settled(t) and (lead >= 2.0 or age >= LATEST_MS)):
             return
+        if finger == PINKY and not ended and (age < CMD_CLICK_MS or int(self.right.sure.argmax()) != 1):
+            return
+        if finger == PINKY and int(self.right.sure.argmax()) != 1:  # let go again, the right hand no longer steering
+            return
+        if pad.FIXES and finger == RING and lead < RING_LEAD:
+            finger = 1
         L.locked, self.chord, self.chorded = True, CHORDS[finger], L.began
         self.fired = [self.fired[0] + 1, self.chord]
         if self.chord == "home":  # steering goes on from the middle
@@ -412,10 +471,10 @@ class Mouse:
         """hands: None, or for the left and right hand (chances from pinch.Reader or None, place [x, y] on the pad, right hand only). -> state for the page"""
         (left, anchor), (right, place) = hands or ((None, None), (None, None))
         if self.wait_open:
-            if left is None or right is None or max(1 - left[0], 1 - right[0]) >= STOP:
+            if not self.woken(left, right, t):
                 self.gone = t
                 return "let go"
-            self.wait_open = False
+            self.wait_open, self.off = False, [None, None]
         if hands is None and t - self.gone > HOME_MS and not self.home:  # both hands dropped out of sight: pointer to the middle
             self.end(t)
             self.home = True
@@ -436,6 +495,12 @@ class Mouse:
                 self.fired = [self.fired[0] + 1, "home"]
                 self.out.move(np.array(self.out.size) / 2, False)
         self.right.step(right, t)
+        both = left is not None and right is not None and min(self.left.sure[1 + PINKY], self.right.sure[1 + PINKY]) > START
+        self.pinkies = (t if self.pinkies is None else self.pinkies) if both else None
+        if both and t - self.pinkies >= DELETE_MS and self.act != "backspace" and not self.down and None not in (self.left.finger, self.right.finger):
+            self.end(t)
+            self.place = place
+            self.begin(t, "backspace")
         if self.act and self.right.finger is None:
             self.park(t)
             self.end(t)
@@ -468,6 +533,15 @@ class Mouse:
             return "leader-" + FINGERS[self.left.finger]
         return "rest" if hands is None else "ready"
 
+    def woken(self, left, right, t):
+        """After a switch: has the pinch that made it been let go?"""
+        if not pad.FIXES:
+            return left is not None and right is not None and max(1 - left[0], 1 - right[0]) < STOP
+        for h, chance in enumerate((left, right)):
+            if chance is not None:
+                self.off[h] = (t if self.off[h] is None else self.off[h]) if chance[1 + SWITCH_FINGER] < STOP else None
+        return left is not None and 1 - left[0] < START and all(o is not None and t - o >= WAKE_MS for o in self.off)
+
     def did(self):
         """For the page: [how many actions so far, the last one]; the binds drill compares it with what it asked for."""
         return list(self.fired)
@@ -497,27 +571,37 @@ class Mouse:
         if self.left.finger is not None and not self.down and self.left.began != self.homed:  # a left pinch freezes the pointer, so the click lands where aimed; a held click drags
             if not self.frozen:  # and puts it back where it was before the left hand began to close
                 self.frozen = True
-                old = [p for when, p in self.trail if when <= t - REWIND_MS]
+                old = [p for when, p in self.trail if when <= t - (FIXED_REWIND_MS if pad.FIXES else REWIND_MS)]
                 if old:
                     self.pos = old[-1].copy()
                     self.out.move(self.pos, False)
             return
         self.frozen = False
-        if 1 - self.right.sure[0] < (HOLD_BELOW if self.act == "move" else START):  # opening: hold still so letting go does not nudge the pointer
+        if 1 - self.right.sure[0] < ((FIXED_HOLD_BELOW if pad.FIXES else HOLD_BELOW) if self.act == "move" else START):  # opening: hold still so letting go does not nudge the pointer
+            if pad.FIXES and self.act == "move":
+                self.note(t)
             return
         if not self.moved:
             if self.slide.travel() < STILL:
                 return
-            self.moved = True
+            self.moved, self.went = True, t
         if self.act == "scroll":
             push = 1 + (PUSH - 1) * np.clip((-move[1] - 0.001) / 0.003, 0, 1)  # not for tiny shakes, or a still hand would creep
             return self.out.scroll(-move[1] * push * self.out.size[0] * 0.7)
-        self.trail = [(when, p) for when, p in self.trail if when > t - 2 * REWIND_MS] + [(t, self.pos.copy())]
+        if not pad.FIXES:
+            self.note(t)
+        if FEEL != "old":
+            move = move * min(1, RAMP_FROM + (1 - RAMP_FROM) * (t - self.went) / RAMP_MS)
         pos = self.pos + move * self.out.size[0]
         if self.ruling and self.ruler is not None and t - self.slide.t >= LAND_MS:  # not while the pinch is still closing
             pos[1] = self.ruler_smooth(np.array([self.ruler, 0.0]), t)[0] * self.out.size[1]
         self.pos = np.clip(pos, 0, np.array(self.out.size) - 1)
-        self.out.move(self.pos, self.down)
+        if pad.FIXES:  # where the pointer is now, not where it was before this move: a click undid the last move even after a rest
+            self.note(t)
+        getattr(self.out, "glide", self.out.move)(self.pos, self.down)
+
+    def note(self, t):
+        self.trail = [(when, p) for when, p in self.trail if when > t - 2 * REWIND_MS] + [(t, self.pos.copy())]
 
     def scroll_stick(self, t):
         """Analog stick: the right hand's offset from where the pinch settled sets the scroll speed."""
@@ -569,11 +653,52 @@ class Mac:
         self.size, self.rest = (b.size.width, b.size.height), 0.0
         self._trusted = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices").AXIsProcessTrusted
         self._trusted.restype = ctypes.c_bool
+        self.lock, self.wake = threading.Lock(), threading.Event()
+        self.way = None  # the glide going on: (from, to, when it began, button held)
+        threading.Thread(target=self._gliding, daemon=True).start()
 
     def allowed(self):
         return bool(self._trusted())
 
+    def glide(self, pos, held):
+        """Steering: the camera gives 30 places a second, the pointer moves between them instead of jumping."""
+        if FEEL == "old":
+            return self.move(pos, held)
+        with self.lock:
+            now = time.perf_counter()
+            self.way = (self._at(now) if self.way else np.array(self._real()), np.array(pos, float), now, held)
+        self.wake.set()
+
+    def _at(self, now):
+        a, b, began, _ = self.way
+        return a + (b - a) * min((now - began) * 1000 / FRAME_MS, 1)
+
+    def _gliding(self):
+        while True:
+            self.wake.wait()
+            with self.lock:
+                if self.way:
+                    now = time.perf_counter()
+                    done = (now - self.way[2]) * 1000 >= FRAME_MS
+                    self._place(self.way[1] if done else self._at(now), self.way[3])
+                    if done:
+                        self.way = None
+                if not self.way:
+                    self.wake.clear()
+            time.sleep(1 / 120)
+
+    def _stop(self, arrive=True):
+        """Ends the glide before anything else happens. Call with the lock held."""
+        if self.way and arrive:
+            self._place(self.way[1], self.way[3])
+        self.way = None
+
     def where(self):
+        """The pointer, or where it is gliding to."""
+        with self.lock:
+            return tuple(self.way[1]) if self.way else self._real()
+
+    def _real(self):
         p = self.q.CGEventGetLocation(self.q.CGEventCreate(None))
         return p.x, p.y
 
@@ -586,6 +711,8 @@ class Mac:
 
     def tap(self, name, pos):
         """right-click or cmd-click at pos"""
+        with self.lock:
+            self._stop()
         q = self.q
         right = name == "right-click"
         kinds = (q.kCGEventRightMouseDown, q.kCGEventRightMouseUp) if right else (q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp)
@@ -616,9 +743,16 @@ class Mac:
             post(MODS[m][0], False, held)
 
     def move(self, pos, held):
+        with self.lock:
+            self._stop(arrive=False)
+            self._place(pos, held)
+
+    def _place(self, pos, held):
         self._post(self.q.kCGEventLeftMouseDragged if held else self.q.kCGEventMouseMoved, pos)
 
     def button(self, down, pos, clicks):
+        with self.lock:
+            self._stop()
         self._post(self.q.kCGEventLeftMouseDown if down else self.q.kCGEventLeftMouseUp, pos, clicks)
 
     def scroll(self, pixels):

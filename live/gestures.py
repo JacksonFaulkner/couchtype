@@ -2,14 +2,17 @@
 
   python live/gestures.py            score every recording with the current live/mouse.py and pinch model (which learned from them: see pinch.py for unseen ones)
 """
+import json
 import os
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
 from mouse import Mouse
+import pad as pad_module
 from pad import Pad
 
 FOLDER = Path(os.environ.get("COUCH_GESTURES", Path(__file__).resolve().parent.parent / "data_gestures"))  # hand points and a camera clip per take; stays on this Mac
@@ -95,6 +98,8 @@ def seen(reader, xy, conf, pad, left_pad=None):
     if xy is None:
         return None
     chances = list(reader(xy, conf))
+    if pad_module.FIXES:  # a badly tracked hand says nothing: the pinch stays as it was. Read anyway, it seemed to let go and close again
+        chances = [None if np.median(conf[h]) < pad_module.SURE else c for h, c in enumerate(chances)]
     chances[0] = pinky(xy[0], chances[0])
     return [(c, pad(xy[1], np.median(conf[1])) if h else (left_pad(xy[0]) if left_pad is not None and c is not None else None)) for h, c in enumerate(chances)]
 
@@ -127,11 +132,19 @@ def right(name, saw):
     return saw == ("nothing" if name in ("leader-only", "open-wave", "rest") else name)
 
 
-def save(path, name, frames, saw):
+def save(path, name, frames, saw, **extra):
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(path, name=name, saw=saw, t=np.array([f[0] for f in frames]),
+    np.savez_compressed(path, name=name, saw=saw, **extra, t=np.array([f[0] for f in frames]),
                         xy=np.array([np.full((2, 21, 2), np.nan) if f[1] is None else f[1] for f in frames], np.float32),
                         conf=np.array([np.zeros((2, 21)) if f[1] is None else f[2] for f in frames], np.float32))
+
+
+def board_note(event):
+    """One event of the sticky board, with the page's wall time in ms. The hand points of each try are in the switch stint saved at that time."""
+    path = FOLDER / "board" / time.strftime("%Y%m%d") / f"{int(event['round'])}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(event) + "\n")
 
 
 def load(path):

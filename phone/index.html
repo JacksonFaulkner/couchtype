@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>record typing</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:17px/1.35 ui-monospace,Menlo,monospace;color:#1d1f21;background:#fff;display:flex;flex-direction:column;padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));gap:7px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#top{display:flex;justify-content:space-between;color:#5c6066;font-size:14px}
+#say{color:#8a5a00;min-height:1.35em}#say.bad{color:#c43d00}
+#text{flex:1;display:flex;align-items:center;font-size:clamp(28px,6.4vw,52px);line-height:1.25}body.wait #text{color:#a9acb1}
+#aim{display:flex;gap:16px;flex:1;min-height:0}#aim>div{display:flex;flex-direction:column;gap:9px;justify-content:center}
+video{transform:scaleX(-1);border-radius:8px;background:#e3e4e6;height:50vh;max-width:58%;align-self:center}
+body.on video{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:10px;height:76px}
+#track{height:6px;background:#ecedef;border-radius:3px}#bar{height:100%;width:0;background:#8a5a00;border-radius:3px}
+.row{display:flex;gap:8px;align-items:center}button,select{font:inherit;padding:10px 14px;border:1px solid #9a9da2;border-radius:8px;background:#fff;color:#1d1f21}button.main,button.pick{background:#1d1f21;color:#fff}
+#aim button,#aim select{padding:7px 10px;font-size:15px}.small{font-size:13px;color:#5c6066}
+body:not(.on) .on,body.on .off{display:none!important}body.on #aim{flex:0;height:0}
+</style></head><body>
+<div id="top"><span id="count"></span><span id="up"></span></div>
+<div id="say">Phone sideways, standing low in front of your hands. Turn the camera on, then aim it</div>
+<div id="text" class="on"></div>
+<div id="aim"><video id="v" playsinline muted></video><div class="off">
+  <div id="spot"></div>
+  <div class="row" id="side"><button data-v="left">left</button><button data-v="straight">straight</button><button data-v="right">right</button></div>
+  <div class="row" id="far"><button data-v="near">near</button><button data-v="middle">middle</button><button data-v="far">far</button></div>
+  <div class="row small">clips here <select id="batch"><option>10</option><option selected>20</option><option>30</option></select><button id="moved">new spot</button></div>
+  <div id="hands" class="small"></div></div></div>
+<div id="track" class="on"><div id="bar"></div></div>
+<div class="row off"><button id="go" class="main">camera on</button><span class="small">Video of your hands and what is behind them goes to your Mac through ngrok</span></div>
+<div class="row on"><button id="stop">pause</button><button id="again">start over</button><button id="undo">delete last</button><button id="done">end clip</button></div>
+<script>
+const $ = id => document.getElementById(id), v = $('v'), KEY = location.hash.slice(1), sleep = ms => new Promise(r => setTimeout(r, ms));
+const W = 192, H = 108, STILL_MS = 2000, MIN_MS_PER_CHAR = 100, LINE = 0.0017;  // as in the laptop recorder: share of pixels changing
+// Measured on 33 clips: resting hands stay under .006 in 95% of frames, typing has a median of .02-.05 and never passed .11, an arm in front of the camera or a moved phone gave .3-.5
+const READY = 0.006, READY_MS = 400, NEAR = 0.15, ONE_HAND = 0.2, GOAL = 200, SIDES = ['straight', 'left', 'right'], FARS = ['middle', 'near', 'far'];
+const g = Object.assign(document.createElement('canvas'), {width: W, height: H}).getContext('2d', {willReadFrequently: true});
+const say = (t, bad) => { $('say').textContent = t; $('say').className = bad ? 'bad' : ''; };
+// state: off, aim, ready (waiting for still hands), rec, saving
+let state = 'off', run = 0, loop = 0, stream = null, texts = null, session = '', n = 0, clip = null, mine = [], note = '', prev = null, spotted = 0, lastFrame = 0, still0 = 0, readyFrom = 0, next = '', oldView = null, seen = [0, 0], sureUntil = 0;
+let st = {spot: 0, here: 0, batch: 20, side: '', far: ''};
+try { st = {...st, ...JSON.parse(localStorage.spot || '{}')}; } catch {}
+const keep = () => { try { localStorage.spot = JSON.stringify(st); } catch {} };
+
+function show() {
+  $('count').textContent = `spot ${st.spot || 1} ${st.side} ${st.far} · clip ${Math.min(st.here + 1, st.batch)} of ${st.batch} ` + (texts ? ` · ${spotted} of ${GOAL} new clips` : '');
+  const wait = queue.filter(q => !q.discard).length;
+  $('up').textContent = stuck ? `${wait} not sent, tap to try again` : wait ? `${wait} uploading${offline ? ', no connection' : ''}` : 'all sent'; $('up').style.color = stuck || offline ? '#c43d00' : '';
+  $('spot').textContent = `Spot ${st.spot || 1}: where does the phone stand?`; $('batch').value = st.batch;
+  for (const k of ['side', 'far']) for (const b of $(k).children) b.className = b.dataset.v === st[k] ? 'pick' : '';
+}
+function setState(s) { state = s; document.body.classList.toggle('on', s === 'ready' || s === 'rec' || s === 'saving'); document.body.classList.toggle('wait', s === 'ready'); $('bar').style.width = 0; show(); }
+
+// Clips wait in the phone's own storage until the Mac has them: a lost connection, a reload or a closed tab loses nothing.
+let queue = [], pumping = false, stuck = false, offline = false, wake = null;
+const db = new Promise((res, rej) => { const r = indexedDB.open('clips', 1); r.onupgradeneeded = () => r.result.createObjectStore('c', {keyPath: 'key'}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+db.catch(() => {});
+const store = async (mode, f) => { const t = (await db).transaction('c', mode), r = f(t.objectStore('c')); return new Promise((res, rej) => { t.oncomplete = () => res(r.result); t.onerror = t.onabort = () => rej(t.error); }); };
+async function post(path, params, body) {
+  const r = await fetch(path + '?' + new URLSearchParams(params), {method: 'POST', headers: {'X-Key': KEY}, body, signal: AbortSignal.timeout(180000)});
+  if (!r.ok) throw Object.assign(new Error(`${path} ${r.status}`), {code: r.status});
+}
+async function add(q) {
+  queue.push(q); show();
+  try { await store('readwrite', s => s.put({...q})); q.body = null; } catch { say('This phone does not store clips: keep the page open until all are sent', true); }
+  pump();
+}
+async function drop(q) { queue = queue.filter(x => x !== q); await store('readwrite', s => s.delete(q.key)).catch(() => {}); show(); }
+async function pump() {
+  if (pumping || !texts) return; pumping = true; stuck = false;
+  for (let k = 0; queue.length;) {
+    const q = queue[0], id = {session: q.session, clip: q.clip};
+    try {
+      if (!q.discard && !q.sent) {
+        const body = q.body || (await store('readonly', s => s.get(q.key))).body;
+        await post('/video', {...id, ext: q.ext}, body); if (!q.discard) await post('/meta', id, JSON.stringify(q.meta)); q.sent = true;
+      }
+      if (q.discard) await post('/discard', id);
+      k = 0; offline = false; await drop(q);
+    } catch (e) {
+      if ([400, 403, 507].includes(e.code)) { stuck = true; say(e.code === 507 ? 'The Mac has no room for more clips' : `Not sent: ${e.message}. The clip is still on this phone`, true); break; }
+      offline = true; show(); await Promise.race([sleep(Math.min(15000, 1500 * ++k)), new Promise(r => wake = r)]);  // tried again until it works; ngrok answers 404 or 502 while the Mac is away
+    }
+  }
+  pumping = false; show();
+}
+addEventListener('online', () => wake?.()); $('up').onclick = () => { wake?.(); pump(); };
+
+function nextText() {  // least recorded first; one in five from the sentences no net trains on, for an honest score
+  const from = st.here % 5 === 4 ? texts.test : texts.train, times = t => texts.done.filter(d => d === t).length, least = Math.min(...from.map(times)), fresh = from.filter(t => times(t) === least);
+  return fresh[Math.floor(Math.random() * fresh.length)];
+}
+// Recording begins only when nothing has moved for a moment. After a touch there is a countdown first, so the hand can get back.
+async function ready(text, touched) {
+  const my = ++run; next = text; $('text').textContent = text; readyFrom = Infinity; setState('ready');
+  if (touched) for (let i = 3; i; i--) { say(`Hands back on the table: ${i}`); await sleep(1000); if (my !== run) return; }
+  say('Hold still, recording starts by itself'); still0 = 0; readyFrom = performance.now();
+}
+function begin(text) {
+  const mime = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  const c = clip = {id: String(n).padStart(4, '0'), session, text, ext: mime.includes('mp4') ? 'mp4' : 'webm', parts: [], frames: [], captured: [], onset: 0, lastMove: 0, peak: 0, peakStart: 0, peaks: [], sum: [0, 0], recent: [], near: 0, w: v.videoWidth};
+  c.rec = new MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 5e6}); c.rec.ondataavailable = e => c.parts.push(e.data); c.rec.onerror = () => pause('The recorder stopped. This clip is not kept'); c.rec.start(); c.t0 = performance.now();
+  setState('rec'); say(note ? `● recording. ${note}` : '● recording: type this, then hold still', !!note); note = '';
+}
+const halt = c => Promise.race([sleep(3000), new Promise(r => { if (c.rec.state === 'inactive') return r(); c.rec.onstop = r; c.rec.stop(); })]);
+const stopLine = c => c.peaks.length ? LINE * Math.max(1, [...c.peaks].sort((a, b) => a - b)[c.peaks.length >> 1] / 0.01) : LINE;
+async function finish(by) {
+  const c = clip, my = ++run; clip = null; const long = performance.now() - c.t0; setState('saving');
+  await halt(c); if (my !== run) return;
+  const s = stream.getVideoTracks()[0].getSettings(), blob = new Blob(c.parts, {type: c.parts[0]?.type}); c.parts = [];
+  if (blob.size < 20000) { say('The phone gave no video for that one, once more', true); return ready(c.text, true); }
+  const check = []; if (c.near > 1) check.push('near'); if (Math.min(...c.sum) < ONE_HAND * Math.max(...c.sum)) check.push('one_hand'); if (by === 'limit') check.push('long');
+  const item = {key: `${session}_${c.id}`, session, clip: c.id, ext: c.ext, text: c.text, body: await blob.arrayBuffer(), meta: {text: c.text, mode: 'couch', view: 'phone-low', source: texts.test.includes(c.text) ? 'test' : 'sentences', video: `${c.id}.${c.ext}`, frames_ms: c.frames, captured_ms: c.captured, duration_ms: long,
+    onset_ms: c.onset - c.t0, last_move_ms: c.lastMove - c.t0, ended_by: by, threshold: LINE, stop_line: stopLine(c), width: v.videoWidth, height: v.videoHeight, fps: s.frameRate, recorded_at: new Date().toISOString(), spot: st.spot, side: st.side, distance: st.far, check}};
+  if (my !== run) return;
+  add(item); texts.done.push(c.text); mine.push(item); n++; st.here++; spotted++; keep(); show();
+  document.body.style.background = check.length ? '#fbeccb' : '#e4f3e6'; await sleep(350); document.body.style.background = ''; if (my !== run) return;
+  if (check.length) note = (check.includes('near') ? 'Last clip: something big moved in front of the camera. "delete last" if it went wrong' : check.includes('long') ? 'Last clip ran to 60 s. "delete last" if you were not typing' : 'Last clip: only one hand moved. Are both in view?');
+  if (st.here >= st.batch) newSpot(); else ready(nextText(), by === 'tap');
+}
+function newSpot() {
+  run++; oldView = prev; st = {...st, spot: st.spot + 1, here: 0, side: SIDES[st.spot % 3], far: FARS[Math.floor(st.spot / 3) % 3]}; keep(); mine = []; const w = note; note = ''; aim(w + (w && '. ') + 'Spot done. Move the phone: the marked place is a suggestion. Then aim and start');
+}
+function aim(t, bad) { seen = [0, 0]; $('go').textContent = 'start recording'; setState('aim'); say(t, bad); }
+async function pause(why) {  // the clip being recorded is dropped, everything before it is kept
+  run++; const c = clip; clip = null; if (state === 'off') return;
+  aim(why || `Paused at clip ${st.here} of ${st.batch}. Start again when you are ready`, !!why); if (c) await halt(c);
+}
+function off(why) { pause(why); loop++; stream?.getTracks().forEach(t => t.stop()); stream = null; v.srcObject = null; setState('off'); $('go').textContent = 'camera on'; if (why) say(why, true); }
+function frame(now, m, my) {
+  if (my !== loop) return;
+  v.requestVideoFrameCallback((a, b) => frame(a, b, my)); lastFrame = performance.now();
+  g.drawImage(v, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data, a = new Uint8Array(W * H), half = [0, 0];
+  for (let i = 0; i < a.length; i++) { a[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2; if (prev && Math.abs(a[i] - prev[i]) > 14) half[i % W < W / 2 ? 0 : 1]++; }
+  prev = a; const level = (half[0] + half[1]) / a.length, c = clip;
+  if (state === 'aim') {  // the camera looks back at the player: the left half of the picture is the right hand
+    for (const k of [0, 1]) if (half[k] / a.length > READY) seen[k] = now;
+    $('hands').textContent = `Wiggle your fingers. left hand ${now - seen[1] < 1500 && seen[1] ? '✓' : '–'}  right hand ${now - seen[0] < 1500 && seen[0] ? '✓' : '–'}`;
+  }
+  if (state === 'ready' && readyFrom < Infinity) {
+    const long = performance.now() - readyFrom > 5000;  // in poor light the picture itself flickers
+    if (level > (long ? 2 * READY : READY)) still0 = 0; else still0 ||= now;
+    if (long && !still0) say('Waiting for still hands: rest both on the table for a moment');
+    if (still0 && now - still0 >= READY_MS) return begin(next);
+  }
+  if (!c) return;
+  if (v.videoWidth !== c.w) return pause('The phone was turned. This clip is not kept');
+  c.frames.push(+(now - c.t0).toFixed(1)); c.captured.push(m.captureTime ? +(m.captureTime - c.t0).toFixed(1) : null);
+  if (level > (c.onset ? stopLine(c) : READY)) { if (!c.onset) c.onset = c.peakStart = now; c.lastMove = now; }
+  if (!c.onset) { if (now - c.t0 > 30000) { clip = null; halt(c); ready(c.text); } return; }  // nobody typing: begin the recording afresh
+  c.sum[0] += half[0]; c.sum[1] += half[1]; if (level > NEAR && ++c.near === 2) say('Something big moved in front of the camera. "start over" if it went wrong', true);
+  c.recent.push([now, ...half]); while (now - c.recent[0][0] > 5000) c.recent.shift();
+  if (now - c.onset > 5000 && !c.warned) { const s = k => c.recent.reduce((t, r) => t + r[k], 0), lo = Math.min(s(1), s(2)), hi = Math.max(s(1), s(2)); if (hi > 0.01 * a.length * c.recent.length && lo < ONE_HAND / 2 * hi) { c.warned = 1; say(`Only the ${s(1) < s(2) ? 'left' : 'right'} hand moves in the picture. Are both in view?`, true); } }
+  c.peak = Math.max(c.peak, level); if (now - c.peakStart > 1000) { c.peaks.push(c.peak); c.peak = 0; c.peakStart = now; }
+  const still = now - c.lastMove; $('bar').style.width = Math.min(100, 100 * still / STILL_MS) + '%';
+  if (now - c.t0 > 60000) finish('limit'); else if (now - c.onset > c.text.length * MIN_MS_PER_CHAR && still > STILL_MS) finish('still');
+}
+async function camera() {
+  if (!texts) {
+  const r = await fetch('/texts', {headers: {'X-Key': KEY}}); if (!r.ok) throw new Error(r.status === 403 ? 'this link has no valid key, use the whole link' : 'server ' + r.status);
+  texts = await r.json();
+  for (const q of await store('readonly', s => s.getAll()).catch(() => [])) queue.push({...q, body: null});
+  for (const q of queue) if (!q.discard) texts.done.push(q.text);
+  spotted = texts.spotted + queue.filter(q => !q.discard).length;
+  if (!st.spot) { st = {...st, spot: texts.spots + 1, side: 'straight', far: 'middle'}; keep(); }
+  }
+  pump();
+  stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 60}}});
+  const t = stream.getVideoTracks()[0]; t.onended = () => off('The camera was taken away. Turn it on again');
+  v.srcObject = stream; await v.play(); prev = null; const my = ++loop; lastFrame = performance.now(); v.requestVideoFrameCallback((a, b) => frame(a, b, my)); awake();
+  aim(`Aim: both hands and all fingertips in view. ${v.videoWidth}x${v.videoHeight}, ${Math.round(t.getSettings().frameRate || 0)} fps`);
+}
+const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
+let lastTap = -1e9;
+const tap = (id, f) => { $(id).onclick = () => { const now = performance.now(); if (now - lastTap < 600) return; lastTap = now; f(now); }; };  // a double tap counts once
+tap('go', async now => {
+  if (!stream) { try { await camera(); } catch (e) { off(); say('Could not start: ' + e.message, true); } return; }
+  if (state !== 'aim') return;
+  if (v.videoHeight > v.videoWidth) return say('Turn the phone sideways first', true);
+  if (oldView && prev && now > sureUntil) {
+    let same = 0; for (let i = 0; i < prev.length; i++) if (Math.abs(prev[i] - oldView[i]) <= 14) same++;
+    if (same > 0.85 * prev.length) { sureUntil = now + 5000; return say('The phone seems to stand where it stood. Move it, or tap start again', true); }
+  }
+  oldView = null; session = new Date().toISOString().replace(/\D/g, '').slice(0, 14); n = 0; ready(nextText(), true);
+});
+tap('done', now => {
+  if (state !== 'rec') return; const c = clip;
+  if (!c.onset || now - c.onset < c.text.length * MIN_MS_PER_CHAR) return say('Too early to end this one. "start over" for a new try, "pause" to stop', true);
+  finish('tap');
+});
+tap('again', async () => { if (state !== 'rec' && state !== 'ready') return; const c = clip; clip = null; ready(c ? c.text : next, true); if (c) await halt(c); });
+tap('undo', async now => {
+  if (state !== 'rec' && state !== 'ready' || !mine.length) return;
+  if (now > sureUntil) { sureUntil = now + 4000; return say(`Tap again to delete: ${mine.at(-1).text}`, true); }
+  sureUntil = 0; const q = mine.pop(), c = clip; clip = null; q.discard = true; texts.done.splice(texts.done.lastIndexOf(q.text), 1); st.here--; spotted--; keep(); ready(q.text, true);  // the same sentence once more
+  if (c) halt(c); if (!queue.includes(q)) queue.push(q);
+  await store('readwrite', s => s.put({...q, body: null})).catch(() => {}); pump();
+});
+tap('stop', () => pause());
+tap('moved', () => { if (st.here) newSpot(); });
+for (const k of ['side', 'far']) $(k).onclick = e => { if (e.target.dataset.v) { st[k] = e.target.dataset.v; keep(); show(); } };
+$('batch').onchange = () => { st.batch = +$('batch').value; keep(); show(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (clip || state === 'ready') pause('The page was left. That clip is not kept, all before it are'); } else if (stream) awake(); });
+setInterval(() => { if (stream && lastFrame && performance.now() - lastFrame > 2500 && !document.hidden) off('The camera stopped sending pictures. Turn it on again'); }, 500);
+addEventListener('beforeunload', e => { if (queue.length) e.preventDefault(); });
+show();
+</script></body></html>

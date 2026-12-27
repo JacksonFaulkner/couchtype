@@ -2,7 +2,9 @@
 
 A typing test with no keyboard. A webcam watches your hands, you tap your fingers on a couch cushion as if a keyboard were there, and the words show up on screen.
 
-<!-- demo: docs/demo.gif -->
+![A 15-second round at 97 words per minute](docs/demo.gif)
+
+*A real 15-second round at 97 wpm, replayed at its original speed. The app saves hand points instead of video, so the dark panel shows those where the camera picture would be. The hands on the keyboard are drawn from the same points.*
 
 My 15-second rounds: median 78 wpm, best 97, with 88% of words right (45 rounds; ones that were abandoned or failed outright are left out). On a real keyboard my best is 133.
 

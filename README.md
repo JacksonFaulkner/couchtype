@@ -22,7 +22,9 @@ The timed test runs in Rust, compiled to WebAssembly: net, decoder, scoring, pag
 
 ## Privacy
 
-Everything runs on your own computer and camera frames never leave it. Rounds you play are saved locally as hand points, not video. Practice and recording modes can also save video, also locally.
+The typing test and the rest of the app run on your own computer, and camera frames never leave it. Rounds you play are saved locally as hand points, not video. Practice and recording modes can also save video, also locally.
+
+The one exception is `make phone`, a tool for recording training clips: it sends them from the phone to the computer through an ngrok tunnel.
 
 ## Run it
 
